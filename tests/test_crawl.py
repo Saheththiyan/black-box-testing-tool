@@ -2,7 +2,7 @@ import http.server
 
 import pytest
 
-from blackbox.checks import CHECKS, Context
+from blackbox.checks import CHECKS, Context, each_page
 from blackbox.checks.content import page_content
 from blackbox.net import Client, parse_target
 from test_core import serve  # noqa: F401
@@ -54,6 +54,14 @@ def test_crawl_stays_safe_and_in_scope(serve):
     assert "Skipped 3 links that could log out or change data." in log
 
 
+def test_problem_on_some_pages_lists_them():
+    found, pages = [], [Page(f"https://a.example/{n}", "x" * n) for n in range(3)]
+    ctx = context("https://a.example/", 1, found)
+    ctx.pages = pages
+    each_page(lambda page: [("banner", "seen", "")] if page.text else [])(ctx)
+    assert "2 of 3 pages" in found[0].evidence and "https://a.example/2" in found[0].evidence
+
+
 def test_page_limit(serve):
     url, log = serve(Site), []
     assert len(context(url, 3, log=log).pages) == 3 and any("limit of 3" in line for line in log)
@@ -67,7 +75,7 @@ def test_repeats_become_one_issue(serve):
     for _, check in CHECKS:
         check(ctx)
     csp, = [f for f in found if f.kind == "csp-missing"]
-    assert "Seen on 8 of 8 pages" in csp.evidence and "/hidden" in csp.evidence
+    assert "Seen on all 8 pages" in csp.evidence
     login, = [f for f in found if f.kind == "login-http"]
     assert login.url.endswith("/about")
 

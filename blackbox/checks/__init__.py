@@ -86,7 +86,9 @@ def each_page(check):
                 groups.setdefault((kind, param), {}).setdefault(page.url, evidence)
         for (kind, param), found in groups.items():
             first, evidence = next(iter(found.items()))
-            if len(found) > 1:
+            if len(found) == len(ctx.pages) > 1:  # the report already lists every page once
+                evidence = f"Seen on all {len(found)} pages. Example from the first:\n{evidence[:1500]}"
+            elif len(found) > 1:
                 more = f"\n…and {len(found) - 50} more" if len(found) > 50 else ""
                 evidence = (f"Seen on {len(found)} of {len(ctx.pages)} pages. Example from the first:\n{evidence[:1500]}"
                             "\n\nPages:\n" + "\n".join(list(found)[:50]) + more)

@@ -8,8 +8,6 @@ A desktop app for black-box web testing on Kali Linux. Enter a URL, and it lists
 
 ![Issues list with evidence and fix for the selected issue, in the dark theme](docs/issues.png)
 
-**Status: in development.** See [Progress](#progress) for what works today.
-
 ## Install (Kali Linux)
 
 ```bash
@@ -21,7 +19,7 @@ cd black-box-testing-tool
 
 `install.sh` shows what it will install and asks first. To remove the app, run `./install.sh --uninstall`.
 
-Ubuntu and Debian should also run the app, but scanners missing from their repositories stay disabled. Windows and macOS are not supported.
+It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are not supported.
 
 ## Use
 
@@ -32,16 +30,18 @@ Ubuntu and Debian should also run the app, but scanners missing from their repos
 
 **Logged-in scan** (optional): paste a cookie or `Authorization` header, then press **Test session**. It is sent only to the target host and is never saved. Use a test account.
 
-## Progress
+## What it checks
 
-- [x] Phase 1: app window, headers, cookies, CORS, information disclosure, TLS, CVSS 4.0 scoring
-- [x] Phase 2: technologies and versions, deprecated versions, known CVEs
-- [ ] Phase 3: nmap, RustScan, ffuf, dirb
-- [ ] Phase 4: nikto, whatweb, nuclei, sqlmap, parameter tampering
-- [x] Leaked API keys in the page and the site's own JavaScript
-- [x] Whole-site scan: follows the site's own links and checks every page
-- [x] Reports: HTML and JSON export
-- [ ] Phase 5: "Run all", first release
+- **Whole site:** follows the site's own links and checks every page it finds
+- **Headers and cookies:** missing or weak security headers, cookie flags, cross-origin access
+- **Information disclosure:** software banners, error details, comments, `robots.txt`, directory listings, exposed `.git` and `.env`
+- **Leaked keys:** well-known API key formats in pages and the site's own JavaScript
+- **Encryption:** certificate, old TLS versions, passwords or content sent over HTTP
+- **Versions:** detected technologies, unsupported versions and known CVEs
+
+It does not scan ports, send attack payloads, or guess hidden addresses beyond a few fixed ones such as `/.env`.
+
+**Help wanted:** running nmap, ffuf, nikto and similar tools from the app is not implemented. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Privacy
 

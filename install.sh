@@ -6,7 +6,6 @@ APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/black-box-testing-tool"
 ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/black-box-testing-tool.desktop"
 LIBRARIES=(python3-venv libglib2.0-0 libfontconfig1 libwayland-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libdbus-1-3 fonts-dejavu-core)
-TOOLS=(nmap rustscan ffuf dirb nikto whatweb nuclei sqlmap)
 
 ask() {
     [[ "${ASSUME_YES:-}" == 1 ]] && return 0
@@ -18,7 +17,7 @@ uninstall() {
     ask "Remove Black Box Testing Tool's Python environment and menu entry?" || exit 0
     rm -rf -- "$DATA_DIR/venv"
     rm -f -- "$ENTRY"
-    echo "Removed. System packages such as nmap were left installed."
+    echo "Removed. System packages were left installed."
     # Never covered by --yes: deleting scan results cannot be undone.
     if [[ -e "$DATA_DIR/scans.sqlite3" ]]; then
         ASSUME_YES=0 ask "Also delete all saved scans in $DATA_DIR? This cannot be undone." \
@@ -40,17 +39,13 @@ command -v apt-get >/dev/null || { echo "This installer needs Kali Linux, or ano
 SUDO=sudo; [[ $EUID -eq 0 ]] && SUDO=""
 
 echo "This will:"
-echo "  1. install with apt: ${LIBRARIES[*]} ${TOOLS[*]}"
+echo "  1. install with apt: ${LIBRARIES[*]}"
 echo "  2. create a Python environment in $DATA_DIR/venv"
 echo "  3. add Black Box Testing Tool to your applications menu"
 ask "Continue?" || exit 0
 
 $SUDO apt-get update
 $SUDO apt-get install -y "${LIBRARIES[@]}"
-for tool in "${TOOLS[@]}"; do
-    command -v "$tool" >/dev/null && continue
-    $SUDO apt-get install -y "$tool" || echo "NOTE: $tool is not available here. The app will show it as not installed."
-done
 
 mkdir -p -m 700 "$DATA_DIR"
 python3 -m venv "$DATA_DIR/venv"
