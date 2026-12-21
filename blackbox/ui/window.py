@@ -107,7 +107,6 @@ class Window(QMainWindow):
         self.cookie = QLineEdit(placeholderText="Cookie, for example: session=abc123; theme=dark")
         self.header = QLineEdit(placeholderText="Authorization header, for example: Bearer eyJ…")
         for field, name in ((self.cookie, "Cookie"), (self.header, "Authorization header")):
-            field.setEchoMode(QLineEdit.EchoMode.Password)
             field.setAccessibleName(name)
             field.textEdited.connect(lambda: self._login_note(self.LOGIN_HELP))
         self.test_button = button("Test session", self._test_session)
@@ -125,7 +124,7 @@ class Window(QMainWindow):
         return bar
 
     LOGIN_HELP = ("Optional. Sent only to the target host and forgotten when you close the app. "
-                  "Use a test account, because active tools can change its data.")
+                  "Use a test account.")
 
     def apply_theme(self):
         name = self.preferences.theme.currentData()

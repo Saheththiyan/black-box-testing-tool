@@ -84,6 +84,7 @@ def test_session(window, serve):
     window.authorised.setChecked(True)
     window.login_toggle.setChecked(True)
     window.cookie.setText("sid=longenoughvalue")
+    assert window.cookie.displayText() == "sid=longenoughvalue"  # people need to see what they pasted
     window.test_button.click()
     wait_for(window.test_button.isEnabled)
     assert "No difference" in window.login_note.text()
