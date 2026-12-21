@@ -1,12 +1,12 @@
 # Security policy
 
-This policy covers flaws in Black Testing Tool itself. If the tool found a flaw in a website, report it to that website's owner, not here.
+This policy covers flaws in Black Box Testing Tool itself. If the tool found a flaw in a website, report it to that website's owner, not here.
 
 ## Report a flaw
 
 Please do not describe the flaw in a public issue.
 
-1. Open the repository's [Security tab](https://github.com/Saheththiyan/black-testing-tool/security) and choose **Report a vulnerability**.
+1. Open the repository's [Security tab](https://github.com/Saheththiyan/black-box-testing-tool/security) and choose **Report a vulnerability**.
 2. If that button is not there, open an issue that says only that you have a security report and need a private way to send it.
 
 Include the version or commit, the steps to reproduce it, and what an attacker could do. Remove any real target names, cookies and scan data.

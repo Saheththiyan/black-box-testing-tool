@@ -5,8 +5,8 @@ Bug reports, fixes and new checks are welcome. For a large change, open an issue
 ## Set up
 
 ```bash
-git clone https://github.com/Saheththiyan/black-testing-tool.git
-cd black-testing-tool
+git clone https://github.com/Saheththiyan/black-box-testing-tool.git
+cd black-box-testing-tool
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt pytest
 .venv/bin/python -m blackbox

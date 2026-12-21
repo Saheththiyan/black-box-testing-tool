@@ -9,8 +9,8 @@ from .ui.window import Window
 def main():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setApplicationName("Black Testing Tool")
-    app.setDesktopFileName("black-testing-tool")
+    app.setApplicationName("Black Box Testing Tool")
+    app.setDesktopFileName("black-box-testing-tool")
     window = Window(Database())
     window.show()
     return app.exec()

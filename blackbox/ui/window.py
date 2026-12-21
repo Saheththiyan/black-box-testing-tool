@@ -17,11 +17,11 @@ class Window(QMainWindow):
     def __init__(self, db, settings=None):
         super().__init__()
         self.db = db
-        self.settings = settings or QSettings("black-testing-tool", "black-testing-tool")
+        self.settings = settings or QSettings("black-box-testing-tool", "black-box-testing-tool")
         self.runner = Runner()
         self.scan_id = None
         self.session_test = None
-        self.setWindowTitle("Black Testing Tool")
+        self.setWindowTitle("Black Box Testing Tool")
         self.resize(1320, 840)
         self.setMinimumSize(980, 620)
 
@@ -66,11 +66,11 @@ class Window(QMainWindow):
 
     def _sidebar(self):
         side = QFrame(objectName="sidebar")
-        side.setFixedWidth(196)
+        side.setFixedWidth(216)
         box = QVBoxLayout(side)
         box.setContentsMargins(12, 18, 12, 14)
         box.setSpacing(4)
-        box.addWidget(label("Black Testing", "brand"))
+        box.addWidget(label("Black Box Testing", "brand"))
         self.nav, group = {}, QButtonGroup(self)
         for name in self.pages:
             item = self.nav[name] = button(name.capitalize(), lambda n=name: self.go(n), "nav")

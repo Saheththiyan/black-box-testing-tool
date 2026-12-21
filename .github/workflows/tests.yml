@@ -16,6 +16,6 @@ jobs:
         run: apt-get update && apt-get install -y openssl && ./install.sh --yes
       - name: Test
         run: |
-          PYTHON="${XDG_DATA_HOME:-$HOME/.local/share}/black-testing-tool/venv/bin/python"
+          PYTHON="${XDG_DATA_HOME:-$HOME/.local/share}/black-box-testing-tool/venv/bin/python"
           "$PYTHON" -m pip install -q pytest
           "$PYTHON" -m pytest -q

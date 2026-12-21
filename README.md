@@ -1,4 +1,4 @@
-# Black Testing Tool
+# Black Box Testing Tool
 
 A desktop app for black-box web testing on Kali Linux. Enter a URL, and it lists the issues it finds, from informational to critical, each with evidence, a fix and a CVSS 4.0 score.
 
@@ -13,8 +13,8 @@ A desktop app for black-box web testing on Kali Linux. Enter a URL, and it lists
 ## Install (Kali Linux)
 
 ```bash
-git clone https://github.com/Saheththiyan/black-testing-tool.git
-cd black-testing-tool
+git clone https://github.com/Saheththiyan/black-box-testing-tool.git
+cd black-box-testing-tool
 ./install.sh
 ./run.sh
 ```
@@ -43,7 +43,7 @@ Ubuntu and Debian should also run the app, but scanners missing from their repos
 
 ## Privacy
 
-There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans are stored only on your computer, in `~/.local/share/black-testing-tool`.
+There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans are stored only on your computer, in `~/.local/share/black-box-testing-tool`.
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 
