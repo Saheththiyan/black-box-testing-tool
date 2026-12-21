@@ -4,6 +4,10 @@ A desktop app for black-box web testing on Kali Linux. Enter a URL, and it lists
 
 > **Only test systems you own or have written permission to test.** Scanning without permission is illegal in many countries. You are responsible for how you use this tool.
 
+![Overview after scanning DVWA, a deliberately vulnerable test app](docs/overview.png)
+
+![Issues list with evidence and fix for the selected issue, in the dark theme](docs/issues.png)
+
 **Status: in development.** See [Progress](#progress) for what works today.
 
 ## Install (Kali Linux)
@@ -53,6 +57,8 @@ An automated scan cannot reliably find business-logic or access-control flaws. "
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to add a check, and [SECURITY.md](SECURITY.md) to report a flaw in this tool.
 
 ## Licence
 
