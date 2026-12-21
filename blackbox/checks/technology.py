@@ -1,8 +1,4 @@
 import re
-from urllib.parse import urljoin
-
-import requests
-from bs4 import BeautifulSoup
 
 from ..lookup import fingerprint_cpes
 
@@ -37,13 +33,7 @@ def technologies(ctx):
 
 
 def _script_versions(ctx):
-    soup = BeautifulSoup(ctx.home.text, "html.parser")
-    scripts = dict.fromkeys(urljoin(ctx.home.url, tag["src"]) for tag in soup.find_all("script", src=True))
-    for url in [u for u in scripts if ctx.client.in_scope(u)][:15]:
-        try:
-            text = ctx.client.get(url).text
-        except requests.RequestException:
-            continue
+    for _, text in ctx.scripts:
         for name, pattern in LIBRARIES.items():
             match = re.search(pattern, text)
             if match:

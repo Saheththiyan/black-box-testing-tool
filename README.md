@@ -38,6 +38,7 @@ Ubuntu and Debian should also run the app, but scanners missing from their repos
 - [x] Phase 2: technologies and versions, deprecated versions, known CVEs
 - [ ] Phase 3: nmap, RustScan, ffuf, dirb
 - [ ] Phase 4: nikto, whatweb, nuclei, sqlmap, parameter tampering
+- [x] Leaked API keys in the page and the site's own JavaScript
 - [x] Reports: HTML and JSON export
 - [ ] Phase 5: "Run all", first release
 

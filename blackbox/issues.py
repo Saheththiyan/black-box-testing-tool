@@ -104,6 +104,12 @@ RULES = {
                          "Install a valid certificate for this host name from a trusted authority.", "CWE-295",
                          "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:A/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"),
     "cert-expiring": Rule("TLS certificate expires soon", TLS, "Renew the certificate and automate renewal."),
+    "leaked-key": Rule("Secret key is exposed in public code", DISCLOSURE,
+                       "Revoke this key now and issue a new one, since anyone may have copied it. Keep the new key on "
+                       "the server and have the browser call your server instead.", "CWE-798", _SECRET),
+    "google-key": Rule("Google API key is visible in public code", DISCLOSURE,
+                       "This is normal for Maps and Firebase. In the Google Cloud console, restrict the key to your "
+                       "own domain and to only the APIs it needs.", "CWE-200"),
     "eol": Rule("Software is no longer supported", OUTDATED, "Upgrade to a supported version.", "CWE-1104",
                 "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"),
     "outdated": Rule("Software is not the latest release", OUTDATED, "Install the latest release.", "CWE-1104"),

@@ -12,6 +12,10 @@ from blackbox.net import Client, OutOfScope, Session, parse_target
 from blackbox.scoring import score_vector
 
 
+# Joined at run time so that secret scanners do not mistake this file for a real leak.
+STRIPE = "sk_" + "live_" + "9aB3cD5eF7gH1jK2mN4pQ6rS"
+
+
 class Weak(http.server.BaseHTTPRequestHandler):
     """A deliberately badly configured site."""
     seen = []
@@ -25,6 +29,7 @@ class Weak(http.server.BaseHTTPRequestHandler):
             "/.env": b"# settings\nDB_PASSWORD=hunter2secret\n",
             "/static/": b"<title>Index of /static</title>",
         }
+        pages["/static/app.js"] = f"var a=1;\nconst k='{STRIPE}'; /*! jQuery v3.4.1 */".encode()
         if self.path == "/away":
             self.send_response(302)
             self.send_header("Location", "http://elsewhere.example/")
@@ -125,7 +130,9 @@ def test_weak_site(serve):
     found = run_checks(serve(Weak))
     kinds = {f.kind for f in found}
     assert {"csp-missing", "framing", "nosniff-missing", "cookie-httponly", "cors-credentials", "banner", "robots",
-            "error-trace", "html-comment", "exposed-git", "exposed-env", "listing", "no-https"} <= kinds
+            "error-trace", "html-comment", "exposed-git", "exposed-env", "listing", "no-https", "leaked-key"} <= kinds
+    assert "line 2, column 10" in next(f for f in found if f.kind == "leaked-key").evidence
+    assert STRIPE not in repr(found)
     assert "hunter2secret" not in repr(found) and "supersecretvalue" not in repr(found)
 
 
