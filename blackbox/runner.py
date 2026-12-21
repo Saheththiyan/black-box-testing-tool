@@ -1,0 +1,166 @@
+"""Runs scans in the background, one job at a time, so the window never freezes."""
+import threading
+
+import requests
+from PySide6.QtCore import QObject, Signal
+
+from .checks import CHECKS, Context
+from .net import Client, OutOfScope, Stopped
+
+
+class Job(QObject):
+    log = Signal(str)
+    finding = Signal(object)
+    technology = Signal(str, str, str, str)  # name, version, cpe, source
+    progress = Signal(int, int, str)
+    finished = Signal(str, str)  # status (done, failed, stopped) and a message for the user
+
+    def __init__(self, key, title, scan_id):
+        super().__init__()
+        self.key, self.title, self.scan_id = key, title, scan_id
+
+    def start(self):
+        raise NotImplementedError
+
+    def stop(self):
+        raise NotImplementedError
+
+
+class ThreadJob(Job):
+    """A job written in Python. Subclasses implement work() and return the closing message."""
+
+    def __init__(self, key, title, scan_id):
+        super().__init__(key, title, scan_id)
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stopping.set()
+
+    def _run(self):
+        try:
+            result = "done", self.work()
+        except Stopped:
+            result = "stopped", "Stopped."
+        except ScanError as error:
+            result = "failed", str(error)
+        except Exception as error:  # a crash must show in the window, not leave the job "running" forever
+            result = "failed", f"Unexpected error: {type(error).__name__}: {error}"
+        self.finished.emit(*result)
+
+
+class ScanError(Exception):
+    """A failure with a message written for the user."""
+
+
+def explain(error):
+    if isinstance(error, requests.exceptions.ConnectTimeout):
+        return "The site did not answer in time."
+    if isinstance(error, requests.exceptions.SSLError):
+        return "The secure connection failed. If the site has no HTTPS, start the URL with http://."
+    if "NameResolution" in str(error) or "getaddrinfo" in str(error):
+        return "The host name could not be found. Check the spelling and your network."
+    if isinstance(error, requests.exceptions.ConnectionError):
+        return "Could not connect. Check the address and port, and that the site is running."
+    return f"The request failed: {error}"
+
+
+class ChecksJob(ThreadJob):
+    """The Python checks that run when a URL is scanned."""
+
+    def __init__(self, scan_id, target, session, rate):
+        super().__init__("checks", "Python checks", scan_id)
+        self.client = Client(target, session, rate, self.stopping)
+
+    def work(self):
+        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit)
+        session = self.client.session
+        self.progress.emit(0, len(CHECKS), "Connecting")
+        try:
+            home = ctx.home
+        except requests.RequestException as error:
+            raise ScanError(session.redact(explain(error))) from None
+        location = home.headers.get("Location", "")
+        if home.is_redirect and not self.client.in_scope(requests.compat.urljoin(home.url, location)):
+            raise ScanError(f"This address redirects to {location}, a different host. "
+                            "Scan that address instead if you are authorised to test it.")
+        for number, (label, check) in enumerate(CHECKS):
+            self.progress.emit(number, len(CHECKS), label)
+            self.log.emit(f"{label}…")
+            try:
+                check(ctx)
+            except (requests.RequestException, OutOfScope, OSError) as error:
+                self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
+        self.progress.emit(len(CHECKS), len(CHECKS), "Finished")
+        if session:
+            after = self.client.get(self.client.target.url)
+            if (after.status_code, after.url) != (home.status_code, home.url):
+                return "Finished, but the login session seems to have ended during the scan. Results may be incomplete."
+        return "Finished."
+
+
+class SessionTest(ThreadJob):
+    """Compares the page with and without the pasted login."""
+
+    def __init__(self, target, session):
+        super().__init__("session", "Session test", 0)
+        self.client = Client(target, session, stop=self.stopping)
+
+    def work(self):
+        try:
+            plain = self.client.get(self.client.target.url, login=False)
+            logged_in = self.client.get(self.client.target.url)
+        except requests.RequestException as error:
+            raise ScanError(explain(error)) from None
+        if logged_in.status_code in (401, 403):
+            raise ScanError(f"The site refused this session (status {logged_in.status_code}).")
+        if (plain.status_code, plain.url) != (logged_in.status_code, logged_in.url):
+            return "Session works: the page changes when logged in."
+        if abs(len(plain.content) - len(logged_in.content)) > 40:
+            return "Session probably works: the page content differs when logged in."
+        raise ScanError("No difference with or without this session. Try the URL of a page that needs login.")
+
+
+class Runner(QObject):
+    """A queue that runs one job at a time."""
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.current = None
+        self.queue = []
+
+    def submit(self, job):
+        self.queue.append(job)
+        self._next()
+
+    def is_active(self, key):
+        return any(job.key == key for job in [self.current, *self.queue] if job)
+
+    def cancel(self, key):
+        """Stop the job if it is running, or take it out of the queue."""
+        for job in [j for j in self.queue if j.key == key]:
+            self.queue.remove(job)
+            job.finished.emit("stopped", "Removed from the queue.")
+        if self.current and self.current.key == key:
+            self.current.stop()
+        self.changed.emit()
+
+    def cancel_all(self):
+        for job in [*self.queue, self.current]:
+            if job:
+                self.cancel(job.key)
+
+    def _next(self):
+        if not self.current and self.queue:
+            self.current = self.queue.pop(0)
+            self.current.finished.connect(self._done)
+            self.current.start()
+        self.changed.emit()
+
+    def _done(self):
+        self.current = None
+        self._next()

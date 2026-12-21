@@ -1,0 +1,170 @@
+import http.server
+import ssl
+import subprocess
+import threading
+
+import pytest
+
+from blackbox.checks import CHECKS, Context
+from blackbox.db import Database
+from blackbox.issues import RULES, make
+from blackbox.net import Client, OutOfScope, Session, parse_target
+from blackbox.scoring import score_vector
+
+
+class Weak(http.server.BaseHTTPRequestHandler):
+    """A deliberately badly configured site."""
+    seen = []
+
+    def do_GET(self):
+        Weak.seen.append((self.path, dict(self.headers)))
+        pages = {
+            "/": b"<html><!-- TODO remove password --><script src='/static/app.js'></script></html>",
+            "/robots.txt": b"User-agent: *\nDisallow: /admin\n",
+            "/.git/HEAD": b"ref: refs/heads/main\n",
+            "/.env": b"# settings\nDB_PASSWORD=hunter2secret\n",
+            "/static/": b"<title>Index of /static</title>",
+        }
+        if self.path == "/away":
+            self.send_response(302)
+            self.send_header("Location", "http://elsewhere.example/")
+            return self.end_headers()
+        body = pages.get(self.path, b"Traceback (most recent call last):\n  File x")
+        self.send_response(200 if self.path in pages else 500)
+        self.send_header("Content-Type", "text/plain" if self.path == "/robots.txt" else "text/html")
+        self.send_header("X-Powered-By", "PHP/5.6.1")
+        self.send_header("Set-Cookie", "sid=supersecretvalue; Path=/")
+        if self.headers.get("Origin"):
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            self.send_header("Access-Control-Allow-Credentials", "true")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class Strict(Weak):
+    """A well configured site that answers every address with the same page."""
+    def do_GET(self):
+        self.send_response(200)
+        for name, value in {
+            "Content-Type": "text/html", "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Permissions-Policy": "camera=()",
+            "Set-Cookie": "sid=x; HttpOnly; SameSite=Lax",
+        }.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(b"<html>Hello</html>")
+
+
+@pytest.fixture
+def serve():
+    servers = []
+
+    def start(handler, context=None):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        if context:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        return f"{'https' if context else 'http'}://127.0.0.1:{server.server_port}/"
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def run_checks(url, session=Session()):
+    found = []
+    ctx = Context(Client(parse_target(url), session, rate=1000), found.append, lambda text: None)
+    for _, check in CHECKS:
+        check(ctx)
+    return found
+
+
+@pytest.mark.parametrize("text, url", [
+    ("example.com", "https://example.com/"),
+    ("HTTP://Example.com:8080/a?b=1#c", "http://example.com:8080/a?b=1"),
+    ("https://[::1]:8443", "https://[::1]:8443/"),
+    ("http://10.0.0.5/a|b", "http://10.0.0.5/a%7Cb"),
+])
+def test_target_accepts(text, url):
+    assert parse_target(text).url == url
+
+
+@pytest.mark.parametrize("text", ["", "ftp://a.com", "file:///etc/passwd", "http://a.com -oX", "http://-oX/",
+                                  "http://user:pw@a.com", "http://a.com:99999", "http://", "http://a.com\\@b.com",
+                                  "http://$(id)/", "a.com\n"[:-1] + " b"])
+def test_target_rejects(text):
+    with pytest.raises(ValueError):
+        parse_target(text)
+
+
+def test_scope_is_locked_to_host(serve):
+    client = Client(parse_target(serve(Weak)), Session.parse("a=longsecret"), rate=1000)
+    for url in ("http://elsewhere.example/", "//elsewhere.example/", "http://127.0.0.1.evil.example/", "file:///etc"):
+        with pytest.raises(OutOfScope):
+            client.get(url)
+    assert client.get("/away").status_code == 302  # reported, not followed
+
+
+def test_session_is_sent_hidden_and_validated(serve):
+    session = Session.parse("Cookie: sid=supersecretvalue", "Authorization: Bearer abcdef123")
+    Weak.seen.clear()
+    found = run_checks(serve(Weak), session)
+    assert Weak.seen[0][1]["Cookie"] == "sid=supersecretvalue"
+    assert Weak.seen[0][1]["Authorization"] == "Bearer abcdef123"
+    assert "supersecret" not in repr(session) + repr(found)
+    assert session.redact("x abcdef123 y") == "x [hidden] y"
+    with pytest.raises(ValueError):
+        Session.parse("a=b\r\nX-Evil: 1")
+
+
+def test_weak_site(serve):
+    found = run_checks(serve(Weak))
+    kinds = {f.kind for f in found}
+    assert {"csp-missing", "framing", "nosniff-missing", "cookie-httponly", "cors-credentials", "banner", "robots",
+            "error-trace", "html-comment", "exposed-git", "exposed-env", "listing", "no-https"} <= kinds
+    assert "hunter2secret" not in repr(found) and "supersecretvalue" not in repr(found)
+
+
+def test_strict_site_is_nearly_clean(serve):
+    assert {f.kind for f in run_checks(serve(Strict))} == {"no-https", "banner"}  # Python's own Server header
+
+
+def test_tls(serve, tmp_path):
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=x",
+                    "-keyout", tmp_path / "k", "-out", tmp_path / "c"], check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / "c", tmp_path / "k")
+    context.set_ciphers("DEFAULT:@SECLEVEL=0")
+    context.minimum_version = ssl.TLSVersion.TLSv1
+    kinds = {(f.kind, f.param) for f in run_checks(serve(Weak, context))}
+    assert {("cert-invalid", ""), ("tls-old", "TLS 1.0"), ("tls-old", "TLS 1.1"), ("hsts-missing", ""),
+            ("cookie-secure", "sid")} <= kinds
+
+
+def test_scoring_and_catalogue():
+    assert score_vector("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N") == (9.3, "Critical")
+    assert score_vector("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H") == (9.8, "Critical")
+    assert score_vector("") == (0, "Info")
+    for bad in ("CVSS:4.0/nope", "hello", "CVSS:3.1/", "CVSS:4.0/AV:N"):
+        with pytest.raises(ValueError):
+            score_vector(bad)
+    for kind in RULES:
+        make(kind, "u", "e", "test")
+
+
+def test_database_merges_and_rescores():
+    db = Database(":memory:")
+    scan = db.new_scan("https://a.example/")
+    db.add_finding(scan, make("banner", "u", "one", "A", confidence="Likely"))
+    db.add_finding(scan, make("banner", "u", "one", "A"))
+    db.add_finding(scan, make("banner", "u", "two", "B"))
+    row, = db.findings(scan)
+    assert row["source"] == "A, B" and "two" in row["evidence"] and row["confidence"] == "Confirmed"
+    db.set_vector(row["id"], RULES["exposed-git"].vector)
+    assert db.findings(scan)[0]["severity"] == "High"
+    db.delete_scan(scan)
+    assert not db.findings(scan)

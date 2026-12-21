@@ -1,0 +1,95 @@
+import re
+import secrets
+from urllib.parse import urljoin, urlsplit
+
+from bs4 import BeautifulSoup, Comment
+
+BANNERS = ("Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator", "X-Drupal-Cache",
+           "X-Runtime", "Via")
+TRACE_RE = re.compile(
+    r"Traceback \(most recent call last\)|\bat [\w$.<>]+\([\w$]+\.java:\d+\)|\n?\s*at .{1,200}\.js:\d+:\d+"
+    r"|<b>(?:Fatal error|Warning|Parse error)</b>:.{1,300} on line|\bSystem\.\w+Exception\b|DEBUG = True"
+    r"|Whitelabel Error Page|SQLSTATE\[|You have an error in your SQL syntax|ORA-\d{5}|/(?:var/www|usr/src/app|home/\w+)/",
+    re.I)
+COMMENT_RE = re.compile(
+    r"passw|secret|api.?key|token|credential|todo|fixme|hack\b|debug|internal|staging"
+    r"|\b(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b", re.I)
+LISTING_RE = re.compile(r"<title>\s*(?:Index of /|Directory listing for /|listing directory )", re.I)
+
+# path, issue kind, pattern that must appear at the start of the file. The pattern stops pages that answer
+# every address with "200 OK" from being reported.
+FILES = [
+    ("/.git/HEAD", "exposed-git", re.compile(rb"\A(?:ref: refs/|[0-9a-f]{40}\s*\Z)")),
+    ("/.env", "exposed-env", re.compile(rb"\A(?:\s*#[^\n]*\n|\s*\n)*(?:export )?[A-Z][A-Z0-9_]*\s*=", re.I)),
+    ("/server-status", "exposed-status", re.compile(rb"Apache Server Status for")),
+    ("/phpinfo.php", "exposed-status", re.compile(rb"<title>[^<]*phpinfo\(\)")),
+    ("/actuator/env", "exposed-status", re.compile(rb'\A\s*\{.*"propertySources"', re.S)),
+    ("/debug/pprof/", "exposed-status", re.compile(rb"Types of profiles available")),
+]
+
+
+def banners(ctx):
+    response = ctx.home
+    for name in BANNERS:
+        value = response.headers.get(name)
+        if value:
+            ctx.report("banner", response.url, f"{name}: {value}", param=name)
+
+
+def comments(ctx):
+    if "html" not in ctx.home.headers.get("Content-Type", ""):
+        return
+    soup = BeautifulSoup(ctx.home.text, "html.parser")
+    found = [c.strip() for c in soup.find_all(string=lambda s: isinstance(s, Comment)) if COMMENT_RE.search(c)]
+    if found:
+        ctx.report("html-comment", ctx.home.url, "\n---\n".join(text[:400] for text in found[:10]),
+                   confidence="Likely")
+
+
+def error_pages(ctx):
+    for path in (f"/{secrets.token_hex(8)}", f"/{secrets.token_hex(4)}.php?id[]=%27"):
+        response = ctx.client.get(path)
+        match = TRACE_RE.search(response.text)
+        if match and not TRACE_RE.search(ctx.home.text):
+            start = max(0, match.start() - 150)
+            return ctx.report("error-trace", ctx.target.origin + "/",
+                              f"Requested {response.url} (status {response.status_code})\n\n"
+                              + response.text[start:match.end() + 350], confidence="Likely")
+
+
+def robots(ctx):
+    response = ctx.client.get("/robots.txt")
+    if response.status_code == 200 and "html" not in response.headers.get("Content-Type", ""):
+        paths = re.findall(r"^\s*Disallow:\s*(/\S+)", response.text, re.I | re.M)
+        if paths:
+            ctx.report("robots", response.url, "\n".join(dict.fromkeys(paths[:40])))
+
+
+def exposed_files(ctx):
+    for path, kind, pattern in FILES:
+        response = ctx.client.get(path)
+        if response.status_code != 200 or not pattern.search(response.content[:200_000]):
+            continue
+        if kind == "exposed-env":
+            names = re.findall(r"^\s*(?:export )?([A-Za-z][A-Za-z0-9_]*)\s*=", response.text, re.M)
+            evidence = "Variables found (values not stored): " + ", ".join(names[:40])
+        elif kind == "exposed-git":
+            evidence = response.text[:200]
+        else:
+            evidence = f"The page answered 200 OK with {len(response.content)} bytes of diagnostics."
+        ctx.report(kind, response.url, evidence)
+
+
+def directory_listing(ctx):
+    """Look at the folders that hold the page's own assets."""
+    soup = BeautifulSoup(ctx.home.text, "html.parser")
+    folders = {}
+    for tag in soup.find_all(["script", "link", "img"]):
+        url = urljoin(ctx.home.url, tag.get("src") or tag.get("href") or "")
+        path = urlsplit(url).path
+        if ctx.client.in_scope(url) and path.count("/") > 1:
+            folders[urljoin(url, path.rpartition("/")[0] + "/")] = True
+    for url in list(folders)[:10]:
+        response = ctx.client.get(url)
+        if response.status_code == 200 and LISTING_RE.search(response.text):
+            ctx.report("listing", response.url, response.text[:600])

@@ -1,0 +1,21 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  kali:
+    runs-on: ubuntu-latest
+    container: kalilinux/kali-rolling
+    timeout-minutes: 30
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with the real installer
+        run: apt-get update && apt-get install -y openssl && ./install.sh --yes
+      - name: Test
+        run: |
+          PYTHON="${XDG_DATA_HOME:-$HOME/.local/share}/black-testing-tool/venv/bin/python"
+          "$PYTHON" -m pip install -q pytest
+          "$PYTHON" -m pytest -q

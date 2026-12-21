@@ -1,0 +1,270 @@
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLineEdit, QMainWindow,
+                               QStackedWidget, QVBoxLayout, QWidget)
+
+from ..net import Session, parse_target
+from ..runner import ChecksJob, Runner, SessionTest
+from . import theme
+from .issues_page import IssuesPage
+from .pages import HistoryPage, OverviewPage, SettingsPage
+from .widgets import button, label, row
+
+
+class Window(QMainWindow):
+    def __init__(self, db, settings=None):
+        super().__init__()
+        self.db = db
+        self.settings = settings or QSettings("black-testing-tool", "black-testing-tool")
+        self.runner = Runner()
+        self.scan_id = None
+        self.session_test = None
+        self.setWindowTitle("Black Testing Tool")
+        self.resize(1320, 840)
+        self.setMinimumSize(980, 620)
+
+        self.overview, self.issues = OverviewPage(), IssuesPage()
+        self.history, self.preferences = HistoryPage(), SettingsPage(self.settings)
+        self.pages = {"overview": self.overview, "issues": self.issues, "history": self.history,
+                      "settings": self.preferences}
+        self.stack = QStackedWidget()
+        for page in self.pages.values():
+            self.stack.addWidget(page)
+
+        body = QVBoxLayout()
+        body.setSpacing(0)
+        body.addWidget(self._topbar())
+        body.addWidget(self.stack, 1)
+        root = QWidget()
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._sidebar())
+        layout.addLayout(body, 1)
+        self.setCentralWidget(root)
+
+        # Findings can arrive in bursts, so redraw at most a few times a second.
+        self.refresh_timer = QTimer(self, singleShot=True, interval=250)
+        self.refresh_timer.timeout.connect(self.refresh)
+        self.overview.severity_clicked.connect(self._open_severity)
+        self.issues.vector_changed.connect(self._set_vector)
+        self.history.opened.connect(self.open_scan)
+        self.history.deleted.connect(self._delete_scan)
+        self.preferences.changed.connect(self.apply_theme)
+        self.runner.changed.connect(self._sync)
+        QApplication.styleHints().colorSchemeChanged.connect(lambda: self.apply_theme())
+        self.apply_theme()
+        self.go("overview")
+        self.refresh()
+        self._sync()
+        self.url.setFocus()
+
+    # Layout
+
+    def _sidebar(self):
+        side = QFrame(objectName="sidebar")
+        side.setFixedWidth(196)
+        box = QVBoxLayout(side)
+        box.setContentsMargins(12, 18, 12, 14)
+        box.setSpacing(4)
+        box.addWidget(label("Black Testing", "brand"))
+        self.nav, group = {}, QButtonGroup(self)
+        for name in self.pages:
+            item = self.nav[name] = button(name.capitalize(), lambda n=name: self.go(n), "nav")
+            item.setCheckable(True)
+            item.setIconSize(QSize(19, 19))
+            group.addButton(item)
+            box.addWidget(item)
+        box.addStretch()
+        return side
+
+    def _topbar(self):
+        bar = QFrame(objectName="topbar")
+        box = QVBoxLayout(bar)
+        box.setContentsMargins(26, 14, 26, 14)
+        box.setSpacing(10)
+        self.url = QLineEdit(placeholderText="https://example.com", clearButtonEnabled=True)
+        self.url.setAccessibleName("URL to scan")
+        self.url.textEdited.connect(self._url_edited)
+        self.url.returnPressed.connect(self._scan_or_stop)
+        self.authorised = QCheckBox("I am authorised to test this")
+        self.authorised.toggled.connect(self._sync)
+        self.login_toggle = button("Logged-in scan")
+        self.login_toggle.setCheckable(True)
+        self.login_toggle.toggled.connect(lambda on: self.login_panel.setVisible(on))
+        self.scan_button = button("Scan", self._scan_or_stop, "primary")
+        self.scan_button.setMinimumWidth(92)
+        line = row(self.url, self.authorised, self.login_toggle, self.scan_button, spacing=12)
+        line.setStretch(0, 1)
+        box.addLayout(line)
+
+        self.login_panel = QWidget(visible=False)
+        panel = QVBoxLayout(self.login_panel)
+        panel.setContentsMargins(0, 0, 0, 0)
+        self.cookie = QLineEdit(placeholderText="Cookie, for example: session=abc123; theme=dark")
+        self.header = QLineEdit(placeholderText="Authorization header, for example: Bearer eyJ…")
+        for field, name in ((self.cookie, "Cookie"), (self.header, "Authorization header")):
+            field.setEchoMode(QLineEdit.EchoMode.Password)
+            field.setAccessibleName(name)
+            field.textEdited.connect(lambda: self._login_note(self.LOGIN_HELP))
+        self.test_button = button("Test session", self._test_session)
+        fields = row(self.cookie, self.header, self.test_button, spacing=12)
+        fields.setStretch(0, 1)
+        fields.setStretch(1, 1)
+        panel.addLayout(fields)
+        self.login_note = label("", "muted", wrap=True)
+        panel.addWidget(self.login_note)
+        self._login_note(self.LOGIN_HELP)
+        box.addWidget(self.login_panel)
+        self.message = label("", "error", wrap=True)
+        self.message.hide()
+        box.addWidget(self.message)
+        return bar
+
+    LOGIN_HELP = ("Optional. Sent only to the target host and forgotten when you close the app. "
+                  "Use a test account, because active tools can change its data.")
+
+    def apply_theme(self):
+        name = self.preferences.theme.currentData()
+        if name == "system":
+            dark = QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+            name = "dark" if dark else "light"
+        colors = theme.apply(QApplication.instance(), name)
+        for key, item in self.nav.items():
+            item.setIcon(theme.icon(key, colors["text"]))
+
+    # Actions
+
+    def go(self, name):
+        self.nav[name].setChecked(True)
+        self.stack.setCurrentWidget(self.pages[name])
+        if name == "history":
+            self.history.load(self.db.scans())
+
+    def _open_severity(self, severity):
+        self.issues.show_severity(severity)
+        self.go("issues")
+
+    def _show_message(self, text):
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
+
+    def _login_note(self, text, name="muted"):
+        self.login_note.setText(text)
+        self.login_note.setObjectName(name)
+        self.login_note.style().polish(self.login_note)
+
+    def _url_edited(self):
+        # Permission is given per target, so a different address needs a new tick.
+        self.authorised.setChecked(False)
+        self._show_message("")
+
+    def _inputs(self):
+        """Read the target and session, or show what is wrong and return None."""
+        try:
+            target = parse_target(self.url.text())
+            session = Session.parse(self.cookie.text(), self.header.text()) if self.login_toggle.isChecked() \
+                else Session()
+        except ValueError as error:
+            self._show_message(str(error))
+            return None
+        self._show_message("")
+        return target, session
+
+    def _scan_or_stop(self):
+        if self.runner.current:
+            return self.runner.cancel_all()
+        inputs = self._inputs()
+        if not inputs:
+            return
+        if not self.authorised.isChecked():
+            return self._show_message("Tick the box to confirm you are authorised to test this target.")
+        target, session = inputs
+        self.url.setText(target.url)
+        self.scan_id = self.db.new_scan(session.redact(target.url))
+        self.overview.log.clear()
+        self.issues.details.issue_id = None
+        job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value())
+        job.log.connect(self.overview.log.appendPlainText)
+        job.progress.connect(self._progress)
+        job.finished.connect(self._checks_finished)
+        self._submit(job)
+        self.refresh()
+        self.go("overview")
+
+    def _submit(self, job):
+        # The job carries its own scan id, so opening another scan meanwhile cannot misfile results.
+        job.finding.connect(lambda finding: self._store(self.db.add_finding, job.scan_id, finding))
+        job.technology.connect(lambda *tech: self._store(self.db.add_technology, job.scan_id, *tech))
+        job.finished.connect(lambda *_: self.refresh_timer.start())
+        self.runner.submit(job)
+
+    def _store(self, save, *values):
+        save(*values)
+        if not self.refresh_timer.isActive():
+            self.refresh_timer.start()
+
+    def _progress(self, done, total, text):
+        self.overview.bar.setMaximum(total)
+        self.overview.bar.setValue(done)
+        self.overview.set_status(text)
+
+    def _checks_finished(self, status, message):
+        self.overview.set_status(message, "error" if status == "failed" else "muted")
+        self.overview.log.appendPlainText(message)
+        if status != "done":
+            self.overview.bar.setValue(0)
+
+    def _test_session(self):
+        inputs = self._inputs()
+        if not inputs:
+            return
+        if not inputs[1]:
+            return self._login_note("Paste a cookie or an Authorization header first.", "error")
+        if not self.authorised.isChecked():
+            return self._login_note("Tick the authorisation box first: this sends requests to the target.", "error")
+        self.test_button.setEnabled(False)
+        self._login_note("Testing…")
+        self.session_test = SessionTest(*inputs)
+        self.session_test.finished.connect(self._session_tested)
+        self.session_test.start()
+
+    def _session_tested(self, status, message):
+        self.test_button.setEnabled(True)
+        self._login_note(message, "good" if status == "done" else "error")
+
+    def open_scan(self, scan_id):
+        self.scan_id = scan_id
+        self.issues.details.issue_id = None
+        self.url.setText(self.db.scan(scan_id)["url"])
+        self.authorised.setChecked(False)
+        self.refresh()
+        self.go("overview")
+
+    def _delete_scan(self, scan_id):
+        if any(job and job.scan_id == scan_id for job in [self.runner.current, *self.runner.queue]):
+            return self._show_message("This scan is still running. Stop it before deleting it.")
+        self.db.delete_scan(scan_id)
+        if scan_id == self.scan_id:
+            self.scan_id = None
+            self.refresh()
+        self.history.load(self.db.scans())
+
+    def _set_vector(self, finding_id, vector):
+        self.db.set_vector(finding_id, vector)
+        self.refresh()
+
+    def refresh(self):
+        scan = self.db.scan(self.scan_id) if self.scan_id else None
+        findings = self.db.findings(self.scan_id) if scan else []
+        self.overview.load(scan, findings)
+        self.issues.load(findings, bool(self.runner.current))
+
+    def _sync(self):
+        running = bool(self.runner.current)
+        self.scan_button.setText("Stop" if running else "Scan")
+        self.scan_button.setEnabled(running or self.authorised.isChecked())
+        self.url.setEnabled(not running)
+
+    def closeEvent(self, event):
+        self.runner.cancel_all()
+        event.accept()
