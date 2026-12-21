@@ -87,3 +87,15 @@ def test_session(window, serve):
     window.test_button.click()
     wait_for(window.test_button.isEnabled)
     assert "No difference" in window.login_note.text()
+
+
+def test_export(window, serve, tmp_path):
+    assert not window.issues.export.isEnabled()
+    scan(window, serve(Weak))
+    assert window.issues.export.isEnabled()
+    window.export_report(tmp_path / "r.html")
+    window.export_report(tmp_path / "r.json")
+    assert "Environment file is exposed" in (tmp_path / "r.html").read_text()
+    assert (tmp_path / "r.json").read_text().startswith("{")
+    window.export_report(tmp_path / "missing" / "r.html")
+    assert "Could not save" in window.message.text()

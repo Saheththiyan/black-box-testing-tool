@@ -24,6 +24,7 @@ Ubuntu and Debian should also run the app, but scanners missing from their repos
 1. Enter a URL and tick **I am authorised to test this**.
 2. Press **Scan**. The Python checks run straight away.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
+4. Press **Export report** to save the scan as HTML (print it from a browser to get a PDF) or JSON.
 
 **Logged-in scan** (optional): paste a cookie or `Authorization` header, then press **Test session**. It is sent only to the target host and is never saved. Use a test account.
 
@@ -33,7 +34,8 @@ Ubuntu and Debian should also run the app, but scanners missing from their repos
 - [x] Phase 2: technologies and versions, deprecated versions, known CVEs
 - [ ] Phase 3: nmap, RustScan, ffuf, dirb
 - [ ] Phase 4: nikto, whatweb, nuclei, sqlmap, parameter tampering
-- [ ] Phase 5: reports, "Run all", first release
+- [x] Reports: HTML and JSON export
+- [ ] Phase 5: "Run all", first release
 
 ## Privacy
 

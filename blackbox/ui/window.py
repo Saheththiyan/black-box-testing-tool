@@ -1,7 +1,10 @@
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLineEdit, QMainWindow,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from pathlib import Path
 
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
+                               QMainWindow, QStackedWidget, QVBoxLayout, QWidget)
+
+from .. import report
 from ..net import Session, parse_target
 from ..runner import ChecksJob, Runner, SessionTest
 from . import theme
@@ -47,6 +50,7 @@ class Window(QMainWindow):
         self.refresh_timer.timeout.connect(self.refresh)
         self.overview.severity_clicked.connect(self._open_severity)
         self.issues.vector_changed.connect(self._set_vector)
+        self.issues.export_clicked.connect(self._choose_export)
         self.history.opened.connect(self.open_scan)
         self.history.deleted.connect(self._delete_scan)
         self.preferences.changed.connect(self.apply_theme)
@@ -254,11 +258,35 @@ class Window(QMainWindow):
         self.db.set_vector(finding_id, vector)
         self.refresh()
 
+    def _choose_export(self):
+        name = Path.home() / f"security-report-{self.scan_id}.html"
+        path, kind = QFileDialog.getSaveFileName(self, "Export report", str(name),
+                                                 "HTML report (*.html);;JSON data (*.json)")
+        if path:
+            path = Path(path)
+            suffix = ".json" if "json" in kind else ".html"
+            if path.suffix.lower() not in (".html", ".json"):
+                path = path.with_name(path.name + suffix)
+                if path.exists():  # the dialog only asked about the name without its ending
+                    return self._show_message(f"{path} already exists. Choose another name.")
+            self.export_report(path)
+
+    def export_report(self, path):
+        write = report.to_json if path.suffix.lower() == ".json" else report.to_html
+        text = write(self.db.scan(self.scan_id), self.db.findings(self.scan_id), self.db.technologies(self.scan_id))
+        try:
+            path.write_text(text, encoding="utf-8")
+        except OSError as error:
+            return self._show_message(f"Could not save the report: {error.strerror}.")
+        self._show_message("")
+        self.statusBar().showMessage(f"Report saved to {path}", 10000)
+
     def refresh(self):
         scan = self.db.scan(self.scan_id) if self.scan_id else None
         findings = self.db.findings(self.scan_id) if scan else []
         self.overview.load(scan, findings, self.db.technologies(self.scan_id) if scan else [])
-        self.issues.load(findings, bool(self.runner.current))
+        # A report made mid-scan would look complete when it is not.
+        self.issues.load(findings, bool(self.runner.current), bool(scan) and not self.runner.current)
 
     def _sync(self):
         running = bool(self.runner.current)

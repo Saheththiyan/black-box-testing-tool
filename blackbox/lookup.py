@@ -7,6 +7,7 @@ import re
 import threading
 import time
 from functools import cache
+from textwrap import shorten
 
 import requests
 
@@ -128,7 +129,7 @@ class Lookup:
         # One finding per component. An old server can have over a hundred CVEs, which would bury everything else.
         cves.sort(key=lambda cve: cve["score"], reverse=True)
         worst, plural = cves[0], "s" if len(cves) > 1 else ""
-        lines = [f"{cve['score'] or 'n/a':>4}  {cve['id']}  {' '.join(cve['text'].split())[:160]}" for cve in cves]
+        lines = [f"{cve['score'] or 'n/a':>4}  {cve['id']}  {shorten(cve['text'], 160, placeholder='…')}" for cve in cves]
         yield Finding(
             kind="known-cves", title=f"{name} {version} has {len(cves)} known CVE{plural}", category=VULNERABLE,
             url=url, param=param, source=source, confidence="Unconfirmed", cwe=worst["cwe"], vector=worst["vector"],

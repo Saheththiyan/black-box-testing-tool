@@ -67,6 +67,7 @@ class IssueFilter(QSortFilterProxyModel):
 
 class IssuesPage(Page):
     vector_changed = Signal(int, str)
+    export_clicked = Signal()
 
     def __init__(self):
         super().__init__("Issues")
@@ -90,7 +91,10 @@ class IssuesPage(Page):
         self.header.setStretch(0, 1)
         self.box.addLayout(self.header)
         self.empty = label("", "muted", wrap=True)
-        self.box.addWidget(self.empty)
+        self.export = button("Export report", self.export_clicked.emit, tip="Save all issues in this scan as HTML or JSON")
+        line = row(self.empty, self.export)
+        line.setStretch(0, 1)
+        self.box.addLayout(line)
 
         self.table = QTableView()
         self.table.setModel(self.filter)
@@ -126,7 +130,8 @@ class IssuesPage(Page):
         self.box.addWidget(splitter, 1)
         self.load([])
 
-    def load(self, rows, running=False):
+    def load(self, rows, running=False, exportable=False):
+        self.export.setEnabled(exportable)
         selected = self.details.issue_id
         self.running = running
         self.model.load(rows)
@@ -163,6 +168,7 @@ class IssuesPage(Page):
         self.detail_area.setVisible(on)
         for column in (3, 5):  # the panel already shows the category and source, so make room
             self.table.setColumnHidden(column, on)
+        self.table.setColumnWidth(4, 130 if on else 260)
 
     def show_severity(self, severity):
         for name, toggle in self.toggles.items():
@@ -225,7 +231,7 @@ class Details(Card):
         self.badge.set_severity(issue["severity"], f"{issue['severity']}  {issue['score']:.1f}"
                                 if issue["score"] else issue["severity"])
         self.title.setText(issue["title"])
-        self.url.setText(issue["url"] + (f"\nParameter: {issue['param']}" if issue["param"] else ""))
+        self.url.setText(issue["url"] + (f"\nItem: {issue['param']}" if issue["param"] else ""))
         parts = [issue["confidence"], issue["category"], issue["cwe"], f"Found by {issue['source']}"]
         self.meta.setText("  ·  ".join(part for part in parts if part))
         self.fix.setText(issue["fix"] or "No fix recorded for this issue.")
