@@ -39,10 +39,6 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 - **Encryption:** certificate, old TLS versions, passwords or content sent over HTTP
 - **Versions:** detected technologies, unsupported versions and known CVEs
 
-It does not scan ports, send attack payloads, or guess hidden addresses beyond a few fixed ones such as `/.env`.
-
-**Help wanted:** running nmap, ffuf, nikto and similar tools from the app is not implemented. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
 ## Privacy
 
 There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans are stored only on your computer, in `~/.local/share/black-box-testing-tool`.
