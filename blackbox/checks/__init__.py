@@ -7,21 +7,23 @@ from bs4 import BeautifulSoup
 
 from ..issues import make
 from ..lookup import Lookup
-from ..net import MAX_BODY
+from ..net import MAX_BODY, Stopped
 
-MAX_SCRIPTS = 30
+MAX_SCRIPTS = 60
 
 
 class Context:
     """What a check gets to work with: the locked HTTP client and callbacks for reporting."""
     source = "Python checks"
 
-    def __init__(self, client, on_finding, on_log, on_technology=lambda *args: None, lookup=None):
+    def __init__(self, client, on_finding, on_log, on_technology=lambda *args: None, lookup=None,
+                 on_page=lambda url: None, max_pages=30):
         self.client = client
         self.target = client.target
         self.log = on_log
         self.on_technology = on_technology
         self.add = on_finding
+        self.on_page, self.max_pages = on_page, max_pages
         self.lookup = lookup or Lookup(log=on_log)
         self.technologies = []  # (name, version, cpe)
 
@@ -30,15 +32,25 @@ class Context:
         return self.client.get(self.target.url)
 
     @cached_property
+    def pages(self):
+        return crawl.crawl(self, self.max_pages)
+
+    def check_stop(self):
+        if self.client.stop.is_set():
+            raise Stopped
+
+    @cached_property
     def scripts(self):
-        """(url, text) of the scripts the page loads from the target host."""
-        soup = BeautifulSoup(self.home.text, "html.parser")
-        links = [tag["src"] for tag in soup.find_all("script", src=True)]
-        links += [tag["href"] for tag in soup.find_all("link", href=True, rel="modulepreload")]
-        every = dict.fromkeys(urljoin(self.home.url, link) for link in links)
+        """(url, text) of the scripts the pages load from the target host."""
+        every = {}
+        for page in self.pages:
+            soup = BeautifulSoup(page.text, "html.parser")
+            links = [tag["src"] for tag in soup.find_all("script", src=True)]
+            links += [tag["href"] for tag in soup.find_all("link", href=True, rel="modulepreload")]
+            every |= dict.fromkeys(urljoin(page.url, link) for link in links)
         urls = [url for url in every if self.client.in_scope(url)]
         if len(every) > len(urls):
-            self.log(f"{len(every) - len(urls)} scripts on other hosts were not read.")
+            self.log(f"{len(every) - len(urls)} script(s) on other hosts were not read.")
         if len(urls) > MAX_SCRIPTS:
             self.log(f"Only the first {MAX_SCRIPTS} of {len(urls)} scripts were read.")
         found = []
@@ -61,15 +73,37 @@ class Context:
         self.add(make(kind, self.client.session.redact(url), evidence, self.source, **overrides))
 
 
-from . import disclosure, headers, leaked_keys, technology, tls  # noqa: E402
+from . import content, crawl, disclosure, headers, leaked_keys, technology, tls  # noqa: E402
+
+
+def each_page(check):
+    """Run a check on every page, and report a problem seen on many pages as one issue that lists them."""
+    def run(ctx):
+        groups = {}
+        for page in ctx.pages:
+            ctx.check_stop()
+            for kind, evidence, param in check(page):
+                groups.setdefault((kind, param), {}).setdefault(page.url, evidence)
+        for (kind, param), found in groups.items():
+            first, evidence = next(iter(found.items()))
+            if len(found) > 1:
+                more = f"\n…and {len(found) - 50} more" if len(found) > 50 else ""
+                evidence = (f"Seen on {len(found)} of {len(ctx.pages)} pages. Example from the first:\n{evidence[:1500]}"
+                            "\n\nPages:\n" + "\n".join(list(found)[:50]) + more)
+            ctx.report(kind, first, evidence, param=param)
+    return run
+
 
 CHECKS = [
-    ("Security headers", headers.security_headers),
-    ("Cookies", headers.cookies),
+    ("Finding pages", lambda ctx: ctx.pages),
+    ("Security headers", each_page(headers.security_headers)),
+    ("Cookies", each_page(headers.cookies)),
     ("Cross-origin access", headers.cors),
-    ("Software banners", disclosure.banners),
-    ("Page comments", disclosure.comments),
-    ("Leaked keys in JavaScript", leaked_keys.leaked_keys),
+    ("Software banners", each_page(disclosure.banners)),
+    ("Page comments", each_page(disclosure.comments)),
+    ("Page content", each_page(content.page_content)),
+    ("Leaked keys in pages", each_page(leaked_keys.keys_in_page)),
+    ("Leaked keys in JavaScript", leaked_keys.keys_in_scripts),
     ("Error pages", disclosure.error_pages),
     ("robots.txt", disclosure.robots),
     ("Exposed files", disclosure.exposed_files),

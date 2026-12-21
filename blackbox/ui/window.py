@@ -188,7 +188,7 @@ class Window(QMainWindow):
         self.overview.log.clear()
         self.issues.details.issue_id = None
         job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value(),
-                        self.preferences.nvd_key.text().strip())
+                        self.preferences.nvd_key.text().strip(), self.preferences.pages.value())
         job.log.connect(self.overview.log.appendPlainText)
         job.progress.connect(self._progress)
         job.finished.connect(self._checks_finished)
@@ -200,6 +200,7 @@ class Window(QMainWindow):
         # The job carries its own scan id, so opening another scan meanwhile cannot misfile results.
         job.finding.connect(lambda finding: self._store(self.db.add_finding, job.scan_id, finding))
         job.technology.connect(lambda *tech: self._store(self.db.add_technology, job.scan_id, *tech))
+        job.page.connect(lambda url: self._store(self.db.add_page, job.scan_id, url))
         job.finished.connect(lambda *_: self.refresh_timer.start())
         self.runner.submit(job)
 
@@ -273,7 +274,8 @@ class Window(QMainWindow):
 
     def export_report(self, path):
         write = report.to_json if path.suffix.lower() == ".json" else report.to_html
-        text = write(self.db.scan(self.scan_id), self.db.findings(self.scan_id), self.db.technologies(self.scan_id))
+        text = write(self.db.scan(self.scan_id), self.db.findings(self.scan_id), self.db.technologies(self.scan_id),
+                     self.db.pages(self.scan_id))
         try:
             path.write_text(text, encoding="utf-8")
         except OSError as error:
@@ -284,7 +286,8 @@ class Window(QMainWindow):
     def refresh(self):
         scan = self.db.scan(self.scan_id) if self.scan_id else None
         findings = self.db.findings(self.scan_id) if scan else []
-        self.overview.load(scan, findings, self.db.technologies(self.scan_id) if scan else [])
+        self.overview.load(scan, findings, self.db.technologies(self.scan_id) if scan else [],
+                           self.db.pages(self.scan_id) if scan else [])
         # A report made mid-scan would look complete when it is not.
         self.issues.load(findings, bool(self.runner.current), bool(scan) and not self.runner.current)
 

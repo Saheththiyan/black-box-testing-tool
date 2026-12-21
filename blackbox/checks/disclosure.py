@@ -28,22 +28,20 @@ FILES = [
 ]
 
 
-def banners(ctx):
-    response = ctx.home
+def banners(page):
     for name in BANNERS:
-        value = response.headers.get(name)
+        value = page.headers.get(name)
         if value:
-            ctx.report("banner", response.url, f"{name}: {value}", param=name)
+            yield "banner", f"{name}: {value}", name
 
 
-def comments(ctx):
-    if "html" not in ctx.home.headers.get("Content-Type", ""):
+def comments(page):
+    if "html" not in page.headers.get("Content-Type", ""):
         return
-    soup = BeautifulSoup(ctx.home.text, "html.parser")
+    soup = BeautifulSoup(page.text, "html.parser")
     found = [c.strip() for c in soup.find_all(string=lambda s: isinstance(s, Comment)) if COMMENT_RE.search(c)]
     if found:
-        ctx.report("html-comment", ctx.home.url, "\n---\n".join(text[:400] for text in found[:10]),
-                   confidence="Likely")
+        yield "html-comment", "\n---\n".join(text[:400] for text in found[:10]), ""
 
 
 def error_pages(ctx):
@@ -81,15 +79,15 @@ def exposed_files(ctx):
 
 
 def directory_listing(ctx):
-    """Look at the folders that hold the page's own assets."""
-    soup = BeautifulSoup(ctx.home.text, "html.parser")
+    """Look at the folders that hold the pages' own assets."""
     folders = {}
-    for tag in soup.find_all(["script", "link", "img"]):
-        url = urljoin(ctx.home.url, tag.get("src") or tag.get("href") or "")
-        path = urlsplit(url).path
-        if ctx.client.in_scope(url) and path.count("/") > 1:
-            folders[urljoin(url, path.rpartition("/")[0] + "/")] = True
-    for url in list(folders)[:10]:
+    for page in ctx.pages:
+        for tag in BeautifulSoup(page.text, "html.parser").find_all(["script", "link", "img"]):
+            url = urljoin(page.url, tag.get("src") or tag.get("href") or "")
+            path = urlsplit(url).path
+            if ctx.client.in_scope(url) and path.count("/") > 1:
+                folders[urljoin(url, path.rpartition("/")[0] + "/")] = True
+    for url in list(folders)[:20]:
         response = ctx.client.get(url)
         if response.status_code == 200 and LISTING_RE.search(response.text):
             ctx.report("listing", response.url, response.text[:600])

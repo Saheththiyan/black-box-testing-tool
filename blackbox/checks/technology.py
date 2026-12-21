@@ -1,5 +1,7 @@
 import re
 
+from bs4 import BeautifulSoup
+
 from ..lookup import fingerprint_cpes
 
 # Version comments that popular libraries keep at the top of their files, even when minified.
@@ -15,21 +17,34 @@ LIBRARIES = {
 
 
 def technologies(ctx):
-    """Fingerprint the page we already fetched, then read version comments in the site's own scripts."""
+    """Fingerprint the pages we already fetched, then read version comments in the site's own scripts."""
     import tldextract
     import wappalyzer.core.analyzer as analyzer
     # The library would download a domain list we do not need; use its built-in copy.
     analyzer.tldextract.extract = tldextract.TLDExtract(suffix_list_urls=())
 
     # "fast" analyses this response only and sends no requests of its own, so the scope lock holds.
-    found = {name: details["version"] for name, details in
-             analyzer.analyze_from_response(ctx.home, "fast").items()}
-    for name, version in _script_versions(ctx):
-        found[name] = version
-    for name, version in found.items():
+    found, signatures = set(_script_versions(ctx)), set()
+    for page in ctx.pages:
+        ctx.check_stop()
+        # Fingerprinting is slow, and pages that load the same files give the same answer.
+        signature = _signature(page)
+        if signature not in signatures:
+            signatures.add(signature)
+            found |= {(name, tech["version"]) for name, tech in analyzer.analyze_from_response(page, "fast").items()}
+    versioned = {name for name, version in found if version}
+    found = sorted((name, version) for name, version in found if version or name not in versioned)
+    for name, version in found:
         ctx.technologies.append((name, version, fingerprint_cpes().get(name.lower(), "")))
         ctx.on_technology(name, version, fingerprint_cpes().get(name.lower(), ""), ctx.source)
     ctx.log(f"Technologies found: {len(found)}")
+
+
+def _signature(page):
+    soup = BeautifulSoup(page.text, "html.parser")
+    files = {tag.get("src") or tag.get("href") for tag in soup.find_all(["script", "link"])}
+    generator = {tag.get("content") for tag in soup.find_all("meta", attrs={"name": "generator"})}
+    return frozenset(files), frozenset(generator), page.headers.get("Server"), page.headers.get("X-Powered-By")
 
 
 def _script_versions(ctx):

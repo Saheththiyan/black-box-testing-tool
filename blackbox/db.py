@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS findings (
     kind TEXT, title TEXT, category TEXT, url TEXT, param TEXT, evidence TEXT, confidence TEXT,
     cwe TEXT, fix TEXT, vector TEXT, score REAL, severity TEXT, source TEXT,
     UNIQUE (scan_id, kind, url, param));
+CREATE TABLE IF NOT EXISTS pages (
+    scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE, url TEXT, UNIQUE (scan_id, url));
 CREATE TABLE IF NOT EXISTS technologies (
     scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
     name TEXT, version TEXT, cpe TEXT, source TEXT, UNIQUE (scan_id, name, version));
@@ -79,6 +81,13 @@ class Database:
     def add_technology(self, scan_id, name, version, cpe, source):
         self.db.execute("INSERT OR IGNORE INTO technologies VALUES (?, ?, ?, ?, ?)",
                         (scan_id, name, version, cpe, source))
+
+    def add_page(self, scan_id, url):
+        self.db.execute("INSERT OR IGNORE INTO pages VALUES (?, ?)", (scan_id, url))
+
+    def pages(self, scan_id):
+        return [row["url"] for row in self.db.execute("SELECT url FROM pages WHERE scan_id = ? ORDER BY rowid",
+                                                      (scan_id,))]
 
     def technologies(self, scan_id):
         return self.db.execute("SELECT * FROM technologies WHERE scan_id = ? ORDER BY version = '', name COLLATE NOCASE",

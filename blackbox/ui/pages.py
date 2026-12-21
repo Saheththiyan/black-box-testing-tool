@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QSpinBox,
-                               QTableWidget, QTableWidgetItem)
+                               QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from ..db import DATA_DIR
 from ..scoring import SEVERITIES, severity_for
@@ -14,6 +14,7 @@ class OverviewPage(Page):
 
     def __init__(self):
         super().__init__("Overview")
+        self.shown_scan = None
         self.subtitle = label("Enter a URL above to start your first scan.", "muted", wrap=True)
         self.box.addWidget(self.subtitle)
         self.counts, grid = {}, QGridLayout()
@@ -43,13 +44,25 @@ class OverviewPage(Page):
         self.tech.setAccessibleName("Detected technologies")
         technology.box.addWidget(self.tech_note)
         technology.box.addWidget(self.tech, 1)
+        site = Card("Pages")
+        self.page_note = label("Pages found on the site appear here.", "muted", wrap=True)
+        self.page_list = QListWidget()
+        self.page_list.setAccessibleName("Pages found")
+        self.page_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.page_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        site.box.addWidget(self.page_note)
+        site.box.addWidget(self.page_list, 1)
+        side = QVBoxLayout()
+        side.setSpacing(12)
+        side.addWidget(technology, 1)
+        side.addWidget(site, 1)
         lower = QHBoxLayout()
         lower.setSpacing(12)
         lower.addWidget(progress, 3)
-        lower.addWidget(technology, 2)
+        lower.addLayout(side, 2)
         self.box.addLayout(lower, 1)
 
-    def load(self, scan, findings, technologies):
+    def load(self, scan, findings, technologies, pages):
         self.subtitle.setText(f"{scan['url']}  ·  started {scan['authorised_at']}" if scan else
                               "Enter a URL above to start your first scan.")
         for severity, count in self.counts.items():
@@ -60,6 +73,14 @@ class OverviewPage(Page):
             item.setToolTip(f"Found by {tech['source']}")
             self.tech.addItem(item)
         self.tech_note.setVisible(not technologies)
+        if self.page_list.count() != len(pages) or scan and scan["id"] != self.shown_scan:
+            self.page_list.clear()
+            for url in pages:
+                item = QListWidgetItem(url)
+                item.setToolTip(url)
+                self.page_list.addItem(item)
+        self.shown_scan = scan["id"] if scan else None
+        self.page_note.setText(f"{len(pages)} found" if pages else "Pages found on the site appear here.")
 
     def set_status(self, text, name="muted"):
         self.status.setText(text)
@@ -136,12 +157,15 @@ class SettingsPage(Page):
         self.rate = QSpinBox(minimum=1, maximum=100, value=int(settings.value("rate", 10)), suffix=" per second")
         form.addRow("Theme", self.theme)
         form.addRow("Request limit", self.rate)
+        self.pages = QSpinBox(minimum=1, maximum=100, value=int(settings.value("pages", 30)))
+        form.addRow("Pages per scan", self.pages)
         self.nvd_key = QLineEdit(settings.value("nvd_key", ""), placeholderText="Optional")
         self.nvd_key.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow("NVD API key", self.nvd_key)
         card.box.addLayout(form)
         card.box.addWidget(label("A lower request limit is gentler on the target but slower. "
-                                 "It applies to the next scan you start.", "muted", wrap=True))
+                                 "Set pages per scan to 1 to check only the address you enter. "
+                                 "Changes apply to the next scan you start.", "muted", wrap=True))
         card.box.addWidget(label("CVE lookups work without a key, but each new product takes about 6 seconds. A free key "
                                  "from nvd.nist.gov makes them faster. It is stored in this app's settings file.",
                                  "muted", wrap=True))
@@ -157,10 +181,12 @@ class SettingsPage(Page):
         self.box.addStretch()
         self.theme.currentIndexChanged.connect(self._save)
         self.rate.valueChanged.connect(self._save)
+        self.pages.valueChanged.connect(self._save)
         self.nvd_key.editingFinished.connect(self._save)
 
     def _save(self):
         self.settings.setValue("theme", self.theme.currentData())
         self.settings.setValue("rate", self.rate.value())
+        self.settings.setValue("pages", self.pages.value())
         self.settings.setValue("nvd_key", self.nvd_key.text().strip())
         self.changed.emit()

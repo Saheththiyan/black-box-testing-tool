@@ -26,7 +26,7 @@ Ubuntu and Debian should also run the app, but scanners missing from their repos
 ## Use
 
 1. Enter a URL and tick **I am authorised to test this**.
-2. Press **Scan**. The Python checks run straight away.
+2. Press **Scan**. The app follows links on the same host and checks each page it finds, 30 by default (change this in **Settings**). It never submits forms, and it skips links that look like they log out or delete something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
 4. Press **Export report** to save the scan as HTML (print it from a browser to get a PDF) or JSON.
 
@@ -39,6 +39,7 @@ Ubuntu and Debian should also run the app, but scanners missing from their repos
 - [ ] Phase 3: nmap, RustScan, ffuf, dirb
 - [ ] Phase 4: nikto, whatweb, nuclei, sqlmap, parameter tampering
 - [x] Leaked API keys in the page and the site's own JavaScript
+- [x] Whole-site scan: follows the site's own links and checks every page
 - [x] Reports: HTML and JSON export
 - [ ] Phase 5: "Run all", first release
 

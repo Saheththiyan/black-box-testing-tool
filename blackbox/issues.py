@@ -11,6 +11,7 @@ class Rule:
     fix: str
     cwe: str = ""
     vector: str = ""  # empty means informational
+    confidence: str = "Confirmed"
 
 
 @dataclass
@@ -38,7 +39,7 @@ class Finding:
 HEADERS, COOKIES = "Missing or weak headers", "Cookies"
 DISCLOSURE, TLS = "Information disclosure", "Encryption"
 OUTDATED, VULNERABLE = "Deprecated version", "Known vulnerable component"
-INPUT, SERVER = "Input validation", "Server configuration"
+CONTENT = "Page content"
 
 _WEAK = "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:A/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N"
 _CLICK = "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:A/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N"
@@ -83,7 +84,7 @@ RULES = {
     "error-trace": Rule("Error page reveals internal details", DISCLOSURE,
                         "Show a generic error page and log the details on the server.", "CWE-209", _LEAK),
     "html-comment": Rule("HTML comment may reveal internal details", DISCLOSURE,
-                         "Remove developer comments from production pages.", "CWE-615"),
+                         "Remove developer comments from production pages.", "CWE-615", confidence="Likely"),
     "robots": Rule("robots.txt lists hidden paths", DISCLOSURE,
                    "Protect sensitive paths with access control; do not rely on robots.txt.", "CWE-200"),
     "listing": Rule("Directory listing is enabled", DISCLOSURE,
@@ -106,13 +107,21 @@ RULES = {
     "cert-expiring": Rule("TLS certificate expires soon", TLS, "Renew the certificate and automate renewal."),
     "leaked-key": Rule("Secret key is exposed in public code", DISCLOSURE,
                        "Revoke this key now and issue a new one, since anyone may have copied it. Keep the new key on "
-                       "the server and have the browser call your server instead.", "CWE-798", _SECRET),
+                       "the server and have the browser call your server instead.", "CWE-798", _SECRET, "Likely"),
     "google-key": Rule("Google API key is visible in public code", DISCLOSURE,
                        "This is normal for Maps and Firebase. In the Google Cloud console, restrict the key to your "
-                       "own domain and to only the APIs it needs.", "CWE-200"),
+                       "own domain and to only the APIs it needs.", "CWE-200", confidence="Likely"),
     "eol": Rule("Software is no longer supported", OUTDATED, "Upgrade to a supported version.", "CWE-1104",
                 "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"),
     "outdated": Rule("Software is not the latest release", OUTDATED, "Install the latest release.", "CWE-1104"),
+    "login-http": Rule("Password is sent without encryption", TLS,
+                       "Serve the login page over HTTPS and send the form to an https:// address.", "CWE-319",
+                       "CVSS:4.0/AV:A/AC:L/AT:P/PR:N/UI:P/VC:H/VI:L/VA:N/SC:N/SI:N/SA:N"),
+    "mixed-content": Rule("HTTPS page loads content over HTTP", TLS, "Load everything from https:// addresses.",
+                          "CWE-319", _NETWORK),
+    "no-integrity": Rule("Outside script is loaded without an integrity check", CONTENT,
+                         "Add integrity and crossorigin attributes to the script tag, or host the script yourself. "
+                         "Scripts that change often, such as analytics, cannot use this.", "CWE-353", _WEAK),
     "tls-old": Rule("Outdated TLS version is accepted", TLS, "Accept only TLS 1.2 and TLS 1.3.", "CWE-327", _NETWORK),
 }
 
@@ -120,5 +129,6 @@ RULES = {
 def make(kind, url, evidence, source, **overrides):
     """Build a Finding from the catalogue."""
     rule = RULES[kind]
-    fields = {"title": rule.title, "category": rule.category, "fix": rule.fix, "cwe": rule.cwe, "vector": rule.vector}
+    fields = {"title": rule.title, "category": rule.category, "fix": rule.fix, "cwe": rule.cwe, "vector": rule.vector,
+              "confidence": rule.confidence}
     return Finding(kind=kind, url=url, evidence=evidence.strip()[:4000], source=source, **(fields | overrides))

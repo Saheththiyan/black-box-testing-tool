@@ -17,11 +17,12 @@ pre { background: #f4f6f5; border-radius: 7px; padding: 10px 12px; white-space: 
 """
 
 
-def to_json(scan, findings, technologies):
+def to_json(scan, findings, technologies, pages):
     skip = ("id", "scan_id")
     return json.dumps({
         "target": scan["url"], "started": scan["authorised_at"],
         "technologies": [{k: t[k] for k in t.keys() if k not in skip} for t in technologies],
+        "pages": pages,
         "issues": [{k: f[k] for k in f.keys() if k not in skip} for f in findings],
     }, indent=2, ensure_ascii=False)
 
@@ -42,7 +43,7 @@ def _issue(f):
             f"<pre>{escape(f['evidence'])}</pre><p><strong>How to fix:</strong> {escape(f['fix'])}</p>{vector}</section>")
 
 
-def to_html(scan, findings, technologies):
+def to_html(scan, findings, technologies, pages):
     """Everything from the scanned site is escaped, and its URLs are shown as text rather than links."""
     counts = " ".join(_badge(s, f"{s} {sum(f['severity'] == s for f in findings)}") for s in SEVERITIES)
     tech = "".join(f"<li>{escape(t['name'])} {escape(t['version'])}</li>" for t in technologies)
@@ -56,6 +57,8 @@ def to_html(scan, findings, technologies):
 <p class="muted">This is an automated scan. It cannot reliably find business-logic or access-control flaws, so a short
 list does not mean the site is secure. Items marked Unconfirmed need checking by hand.</p>
 <h2>Technologies</h2>{f'<ul>{tech}</ul>' if tech else '<p>None identified.</p>'}
+<h2>Pages checked</h2><details open><summary>{len(pages)} pages</summary><ul class="url">{''.join(
+    f"<li>{escape(url)}</li>" for url in pages)}</ul></details>
 <h2>Issues</h2>{''.join(map(_issue, findings)) or '<p>No issues detected.</p>'}
 </body></html>
 """

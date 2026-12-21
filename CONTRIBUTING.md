@@ -42,6 +42,14 @@ The tests start their own small web servers and never contact the internet. GitH
            ctx.report("example-issue", response.url, "What was seen, in a few lines")
    ```
 
+   For a check that looks at every page, take `page` instead and yield `(issue, evidence, item)`. Wrap it in `each_page(...)` in the next step, and repeats are grouped into one issue:
+
+   ```python
+   def example(page):
+       if "problem" in page.text:
+           yield "example-issue", "What was seen", ""
+   ```
+
 3. Add it to `CHECKS` in `blackbox/checks/__init__.py`.
 4. Add a test showing that it finds the problem on a badly configured site and stays silent on a good one. `Weak` and `Strict` in `tests/test_core.py` are there for this.
 

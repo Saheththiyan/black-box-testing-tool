@@ -10,20 +10,16 @@ def _csp(value):
     return directives
 
 
-def security_headers(ctx):
-    response = ctx.home
-    headers, url = response.headers, response.url
-    if response.status_code >= 400:
-        ctx.log(f"Note: the page answered {response.status_code}, so header results describe an error page.")
-
+def security_headers(page):
+    headers, url = page.headers, page.url
     policy = headers.get("Content-Security-Policy", "")
     csp = _csp(policy)
     if not policy:
-        ctx.report("csp-missing", url, "The response has no Content-Security-Policy header.")
+        yield "csp-missing", "The response has no Content-Security-Policy header.", ""
     else:
         scripts = csp.get("script-src", csp.get("default-src"))
         if scripts is None:
-            ctx.report("csp-weak", url, f"No script-src or default-src directive.\nContent-Security-Policy: {policy}")
+            yield "csp-weak", f"No script-src or default-src directive.\nContent-Security-Policy: {policy}", ""
         else:
             # Browsers ignore 'unsafe-inline' when a nonce or hash is present.
             strict = any(source.startswith(("'nonce-", "'sha")) for source in scripts)
@@ -31,42 +27,41 @@ def security_headers(ctx):
                    and not ("'strict-dynamic'" in scripts and s in ("*", "http:", "https:"))
                    or (s == "'unsafe-inline'" and not strict)]
             if bad:
-                ctx.report("csp-weak", url, f"Unsafe sources: {', '.join(bad)}\nContent-Security-Policy: {policy}")
+                yield "csp-weak", f"Unsafe sources: {', '.join(bad)}\nContent-Security-Policy: {policy}", ""
 
     if url.startswith("https:"):
         hsts = headers.get("Strict-Transport-Security")
         if hsts is None:
-            ctx.report("hsts-missing", url, "The HTTPS response has no Strict-Transport-Security header.")
+            yield "hsts-missing", "The HTTPS response has no Strict-Transport-Security header.", ""
         else:
             age = re.search(r'max-age\s*=\s*"?(\d+)', hsts, re.I)
             if not age or int(age[1]) < 15768000:
-                ctx.report("hsts-weak", url, f"Strict-Transport-Security: {hsts}")
+                yield "hsts-weak", f"Strict-Transport-Security: {hsts}", ""
 
     frame = headers.get("X-Frame-Options", "")
     if "frame-ancestors" not in csp and frame.strip().upper() not in ("DENY", "SAMEORIGIN"):
-        ctx.report("framing", url, f"No frame-ancestors directive. X-Frame-Options: {frame or 'not set'}")
+        yield "framing", f"No frame-ancestors directive. X-Frame-Options: {frame or 'not set'}", ""
     if headers.get("X-Content-Type-Options", "").strip().lower() != "nosniff":
-        ctx.report("nosniff-missing", url, "X-Content-Type-Options is not set to nosniff.")
+        yield "nosniff-missing", "X-Content-Type-Options is not set to nosniff.", ""
     if "Referrer-Policy" not in headers:
-        ctx.report("referrer-missing", url, "The response has no Referrer-Policy header.")
+        yield "referrer-missing", "The response has no Referrer-Policy header.", ""
     if "Permissions-Policy" not in headers:
-        ctx.report("permissions-missing", url, "The response has no Permissions-Policy header.")
+        yield "permissions-missing", "The response has no Permissions-Policy header.", ""
 
 
-def cookies(ctx):
-    response = ctx.home
-    for line in response.raw.headers.getlist("Set-Cookie"):
+def cookies(page):
+    for line in page.raw.headers.getlist("Set-Cookie"):
         name, _, rest = line.partition("=")
         name = name.strip()
         flags = {part.partition("=")[0].strip().lower() for part in rest.split(";")[1:]}
         attributes = ";".join(rest.split(";")[1:])
         shown = f"Set-Cookie: {name}=[value hidden];{attributes}"
-        if "secure" not in flags and response.url.startswith("https:"):
-            ctx.report("cookie-secure", response.url, shown, param=name)
+        if "secure" not in flags and page.url.startswith("https:"):
+            yield "cookie-secure", shown, name
         if "httponly" not in flags:
-            ctx.report("cookie-httponly", response.url, shown, param=name)
+            yield "cookie-httponly", shown, name
         if "samesite" not in flags:
-            ctx.report("cookie-samesite", response.url, shown, param=name)
+            yield "cookie-samesite", shown, name
 
 
 def cors(ctx):

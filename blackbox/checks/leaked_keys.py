@@ -61,8 +61,17 @@ def find_keys(text):
     return found
 
 
-def leaked_keys(ctx):
-    for url, text in [(ctx.home.url, ctx.home.text), *ctx.scripts]:
-        for (kind, name), places in find_keys(text).items():
-            ctx.report(kind, url, f"{name} found (value not stored):\n" + "\n".join(places[:20])
-                       + "\n\nThe key was not tried, so it may be inactive.", param=name, confidence="Likely")
+def _describe(text):
+    for (kind, name), places in find_keys(text).items():
+        yield kind, (f"{name} found (value not stored):\n" + "\n".join(places[:20])
+                     + "\n\nThe key was not tried, so it may be inactive."), name
+
+
+def keys_in_page(page):
+    yield from _describe(page.text)
+
+
+def keys_in_scripts(ctx):
+    for url, text in ctx.scripts:
+        for kind, evidence, name in _describe(text):
+            ctx.report(kind, url, evidence, param=name)

@@ -13,6 +13,7 @@ class Job(QObject):
     log = Signal(str)
     finding = Signal(object)
     technology = Signal(str, str, str, str)  # name, version, cpe, source
+    page = Signal(str)
     progress = Signal(int, int, str)
     finished = Signal(str, str)  # status (done, failed, stopped) and a message for the user
 
@@ -72,13 +73,15 @@ def explain(error):
 class ChecksJob(ThreadJob):
     """The Python checks that run when a URL is scanned."""
 
-    def __init__(self, scan_id, target, session, rate, nvd_key=""):
+    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30):
         super().__init__("checks", "Python checks", scan_id)
         self.lookup = Lookup(nvd_key, self.stopping, self.log.emit)
         self.client = Client(target, session, rate, self.stopping)
+        self.max_pages = max_pages
 
     def work(self):
-        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit, self.lookup)
+        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit, self.lookup,
+                      self.page.emit, self.max_pages)
         session = self.client.session
         self.progress.emit(0, len(CHECKS), "Connecting")
         try:
