@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS technologies (
     scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
     name TEXT, version TEXT, cpe TEXT, source TEXT, UNIQUE (scan_id, name, version));
 """
+# Two tools seeing the same version give the same text, so it is kept once.
+VERSION_KINDS = ("known-cves", "eol", "outdated")
 CONFIDENCE = ["Unconfirmed", "Likely", "Confirmed"]
 
 
@@ -58,6 +60,7 @@ class Database:
                 best = max(same["confidence"], finding.confidence, key=CONFIDENCE.index)
                 self.db.execute("UPDATE findings SET source = ?, confidence = ?, evidence = ? WHERE id = ?",
                                 (", ".join(sources + [finding.source]), best,
+                                 same["evidence"] if finding.kind in VERSION_KINDS else
                                  f"{same['evidence']}\n\n[{finding.source}]\n{finding.evidence}", same["id"]))
             return
         values = vars(finding) | {"scan_id": scan_id}

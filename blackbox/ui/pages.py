@@ -1,7 +1,8 @@
 """Overview, History and Settings."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFormLayout, QGridLayout, QHeaderView,
-                               QMessageBox, QProgressBar, QSpinBox, QTableWidget, QTableWidgetItem)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
+                               QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QSpinBox,
+                               QTableWidget, QTableWidgetItem)
 
 from ..db import DATA_DIR
 from ..scoring import SEVERITIES, severity_for
@@ -36,13 +37,29 @@ class OverviewPage(Page):
         for widget in (self.status, self.bar):
             progress.box.addWidget(widget)
         progress.box.addWidget(self.log, 1)
-        self.box.addWidget(progress, 1)
+        technology = Card("Technologies")
+        self.tech_note = label("Detected software and versions appear here.", "muted", wrap=True)
+        self.tech = QListWidget()
+        self.tech.setAccessibleName("Detected technologies")
+        technology.box.addWidget(self.tech_note)
+        technology.box.addWidget(self.tech, 1)
+        lower = QHBoxLayout()
+        lower.setSpacing(12)
+        lower.addWidget(progress, 3)
+        lower.addWidget(technology, 2)
+        self.box.addLayout(lower, 1)
 
-    def load(self, scan, findings):
+    def load(self, scan, findings, technologies):
         self.subtitle.setText(f"{scan['url']}  ·  started {scan['authorised_at']}" if scan else
                               "Enter a URL above to start your first scan.")
         for severity, count in self.counts.items():
             count.setText(str(sum(f["severity"] == severity for f in findings)))
+        self.tech.clear()
+        for tech in technologies:
+            item = QListWidgetItem(f"{tech['name']}  {tech['version']}".strip())
+            item.setToolTip(f"Found by {tech['source']}")
+            self.tech.addItem(item)
+        self.tech_note.setVisible(not technologies)
 
     def set_status(self, text, name="muted"):
         self.status.setText(text)
@@ -119,22 +136,31 @@ class SettingsPage(Page):
         self.rate = QSpinBox(minimum=1, maximum=100, value=int(settings.value("rate", 10)), suffix=" per second")
         form.addRow("Theme", self.theme)
         form.addRow("Request limit", self.rate)
-        self.form = form
+        self.nvd_key = QLineEdit(settings.value("nvd_key", ""), placeholderText="Optional")
+        self.nvd_key.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("NVD API key", self.nvd_key)
         card.box.addLayout(form)
         card.box.addWidget(label("A lower request limit is gentler on the target but slower. "
                                  "It applies to the next scan you start.", "muted", wrap=True))
+        card.box.addWidget(label("CVE lookups work without a key, but each new product takes about 6 seconds. A free key "
+                                 "from nvd.nist.gov makes them faster. It is stored in this app's settings file.",
+                                 "muted", wrap=True))
         self.box.addWidget(card)
         data = Card("Your data")
         where = label(f"Scans are stored only on this computer, in {DATA_DIR}. "
-                      "Pasted cookies and login headers are never saved.", "muted", wrap=True)
+                      "Pasted cookies and login headers are never saved. Version checks send only product names and "
+                      "versions to endoflife.date and the NVD. This product uses the NVD API but is not endorsed or "
+                      "certified by the NVD.", "muted", wrap=True)
         where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         data.box.addWidget(where)
         self.box.addWidget(data)
         self.box.addStretch()
         self.theme.currentIndexChanged.connect(self._save)
         self.rate.valueChanged.connect(self._save)
+        self.nvd_key.editingFinished.connect(self._save)
 
     def _save(self):
         self.settings.setValue("theme", self.theme.currentData())
         self.settings.setValue("rate", self.rate.value())
+        self.settings.setValue("nvd_key", self.nvd_key.text().strip())
         self.changed.emit()

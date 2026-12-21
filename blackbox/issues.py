@@ -104,6 +104,9 @@ RULES = {
                          "Install a valid certificate for this host name from a trusted authority.", "CWE-295",
                          "CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:A/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"),
     "cert-expiring": Rule("TLS certificate expires soon", TLS, "Renew the certificate and automate renewal."),
+    "eol": Rule("Software is no longer supported", OUTDATED, "Upgrade to a supported version.", "CWE-1104",
+                "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N"),
+    "outdated": Rule("Software is not the latest release", OUTDATED, "Install the latest release.", "CWE-1104"),
     "tls-old": Rule("Outdated TLS version is accepted", TLS, "Accept only TLS 1.2 and TLS 1.3.", "CWE-327", _NETWORK),
 }
 

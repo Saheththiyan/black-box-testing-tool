@@ -183,7 +183,8 @@ class Window(QMainWindow):
         self.scan_id = self.db.new_scan(session.redact(target.url))
         self.overview.log.clear()
         self.issues.details.issue_id = None
-        job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value())
+        job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value(),
+                        self.preferences.nvd_key.text().strip())
         job.log.connect(self.overview.log.appendPlainText)
         job.progress.connect(self._progress)
         job.finished.connect(self._checks_finished)
@@ -256,7 +257,7 @@ class Window(QMainWindow):
     def refresh(self):
         scan = self.db.scan(self.scan_id) if self.scan_id else None
         findings = self.db.findings(self.scan_id) if scan else []
-        self.overview.load(scan, findings)
+        self.overview.load(scan, findings, self.db.technologies(self.scan_id) if scan else [])
         self.issues.load(findings, bool(self.runner.current))
 
     def _sync(self):

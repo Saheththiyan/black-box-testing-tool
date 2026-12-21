@@ -5,6 +5,7 @@ import requests
 from PySide6.QtCore import QObject, Signal
 
 from .checks import CHECKS, Context
+from .lookup import Lookup
 from .net import Client, OutOfScope, Stopped
 
 
@@ -71,12 +72,13 @@ def explain(error):
 class ChecksJob(ThreadJob):
     """The Python checks that run when a URL is scanned."""
 
-    def __init__(self, scan_id, target, session, rate):
+    def __init__(self, scan_id, target, session, rate, nvd_key=""):
         super().__init__("checks", "Python checks", scan_id)
+        self.lookup = Lookup(nvd_key, self.stopping, self.log.emit)
         self.client = Client(target, session, rate, self.stopping)
 
     def work(self):
-        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit)
+        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit, self.lookup)
         session = self.client.session
         self.progress.emit(0, len(CHECKS), "Connecting")
         try:

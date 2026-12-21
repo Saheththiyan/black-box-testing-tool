@@ -2,18 +2,21 @@
 from functools import cached_property
 
 from ..issues import make
+from ..lookup import Lookup
 
 
 class Context:
     """What a check gets to work with: the locked HTTP client and callbacks for reporting."""
     source = "Python checks"
 
-    def __init__(self, client, on_finding, on_log, on_technology=lambda *args: None):
+    def __init__(self, client, on_finding, on_log, on_technology=lambda *args: None, lookup=None):
         self.client = client
         self.target = client.target
         self.log = on_log
         self.on_technology = on_technology
-        self._on_finding = on_finding
+        self.add = on_finding
+        self.lookup = lookup or Lookup(log=on_log)
+        self.technologies = []  # (name, version, cpe)
 
     @cached_property
     def home(self):
@@ -22,10 +25,10 @@ class Context:
     def report(self, kind, url, evidence, **overrides):
         # Responses can echo the session back, so hide it before anything is stored.
         evidence = self.client.session.redact(evidence)
-        self._on_finding(make(kind, self.client.session.redact(url), evidence, self.source, **overrides))
+        self.add(make(kind, self.client.session.redact(url), evidence, self.source, **overrides))
 
 
-from . import disclosure, headers, tls  # noqa: E402
+from . import disclosure, headers, technology, tls  # noqa: E402
 
 CHECKS = [
     ("Security headers", headers.security_headers),
@@ -38,4 +41,6 @@ CHECKS = [
     ("Exposed files", disclosure.exposed_files),
     ("Directory listing", disclosure.directory_listing),
     ("Encryption", tls.encryption),
+    ("Technologies", technology.technologies),
+    ("Deprecated versions and known CVEs", technology.versions),
 ]

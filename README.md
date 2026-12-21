@@ -30,14 +30,16 @@ Ubuntu and Debian should also run the app, but scanners missing from their repos
 ## Progress
 
 - [x] Phase 1: app window, headers, cookies, CORS, information disclosure, TLS, CVSS 4.0 scoring
-- [ ] Phase 2: technologies and versions, deprecated versions, known CVEs
+- [x] Phase 2: technologies and versions, deprecated versions, known CVEs
 - [ ] Phase 3: nmap, RustScan, ffuf, dirb
 - [ ] Phase 4: nikto, whatweb, nuclei, sqlmap, parameter tampering
 - [ ] Phase 5: reports, "Run all", first release
 
 ## Privacy
 
-There is no telemetry. Scans are stored only on your computer, in `~/.local/share/black-testing-tool`.
+There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans are stored only on your computer, in `~/.local/share/black-testing-tool`.
+
+This product uses the NVD API but is not endorsed or certified by the NVD.
 
 ## Limits
 

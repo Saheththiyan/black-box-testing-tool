@@ -5,7 +5,7 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/black-testing-tool"
 ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/black-testing-tool.desktop"
-LIBRARIES=(python3-venv libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libdbus-1-3 fonts-dejavu-core)
+LIBRARIES=(python3-venv libglib2.0-0 libfontconfig1 libwayland-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libdbus-1-3 fonts-dejavu-core)
 TOOLS=(nmap rustscan ffuf dirb nikto whatweb nuclei sqlmap)
 
 ask() {
