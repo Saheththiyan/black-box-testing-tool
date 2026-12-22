@@ -56,8 +56,6 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to add a check, and [SECURITY.md](SECURITY.md) to report a flaw in this tool.
-
 ## Licence
 
 [GPL-3.0](LICENSE)

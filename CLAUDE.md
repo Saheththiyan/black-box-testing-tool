@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Black Box Testing Tool: a PySide6 desktop app (Kali/Ubuntu/Debian only) that crawls one web target and reports issues with evidence, fix, CWE and a CVSS 4.0 score.
+
+## Commands
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
+.venv/bin/python -m blackbox                                   # run the app from source
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest           # all tests
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/test_core.py::test_name   # one test
+```
+
+`./install.sh` builds a venv in `~/.local/share/black-box-testing-tool/venv` (asks first; `--yes` skips the prompt, `--uninstall` removes it); `./run.sh` runs that venv. CI (`.github/workflows/`) runs the real installer then pytest in a `kalilinux/kali-rolling` container. Dependencies in `requirements.txt` are pinned exactly.
+
+## Architecture
+
+Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `Runner` queues one job at a time) → builds a `checks.Context` → runs each entry of `checks.CHECKS` in order → findings, technologies, pages and logs go back to the UI as Qt signals → stored in SQLite by `db.Database`.
+
+- **`net.py`**: `parse_target` turns user input into a `Target`; `Client` is the only HTTP path for checks. It enforces same-host scope (`OutOfScope`), the rate limit, the body cap (`MAX_BODY`) and the Stop button (`Stopped`). `Session` holds the pasted cookie/header and `redact()`s it out of any text.
+- **`checks/__init__.py`**: `Context` lazily caches `home`, `pages` (from `crawl.crawl`) and `scripts` (same-host JS) so checks share one crawl. `ctx.report(kind, url, evidence)` redacts the session and builds a `Finding` via `issues.make`. `each_page(check)` adapts a per-page generator yielding `(kind, evidence, param)` and groups repeats across pages into one issue.
+- **`issues.py`**: `RULES` holds the title, fix, CWE and default CVSS vector for every `kind`. A check reports a kind, never free-form wording. An empty vector means informational.
+- **`scoring.py`**: CVSS 4.0 vector → score/severity (via the `cvss` package). Users can edit vectors in the UI, and `db` re-scores them.
+- **`lookup.py`**: end-of-life data (endoflife.date) and CVEs (NVD). It sends only product and version, never the target.
+- **`report.py`**: HTML/JSON export.
+- A check that fails with a request/scope/OS error is logged and the scan carries on (`ChecksJob.work`). Any other exception fails the job.
+
+## Adding a check
+
+1. Add the kind to `RULES` in `issues.py`.
+2. Write `def x(ctx)` (calls `ctx.report`), or `def x(page)` that yields tuples and is wrapped in `each_page`, under `checks/`.
+3. Register it in `CHECKS`.
+4. Test that it fires on the `Weak` handler in `tests/test_core.py` and stays silent on `Strict`.
+
+Rules:
+- Requests go only through `ctx.client`. The TLS check is the exception, and it contacts only `ctx.target.host`.
+- Never change data on the target, submit forms, or brute-force.
+- Never put secret values in evidence: name the variable or cookie, not its value.
+- A status code alone is not evidence, because many sites answer every path with 200.
+- Do not score an issue above its real impact.
+
+## Tests
+
+- Tests start local `http.server` handlers and never touch the internet.
+- `tests/conftest.py` autouse fixture redirects `db.DATA_DIR` to tmp and makes `lookup.requests.get` raise, so lookups are offline.
+- Test fixtures build fake secrets at run time (e.g. `"sk_" + "live_" + ...`) so secret scanners do not flag them. Keep that pattern.
+- Use DVWA, Juice Shop or `example.com`, never real targets, in code, tests or screenshots.
