@@ -1,10 +1,11 @@
 """Overview, History and Settings."""
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
-                               QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QSpinBox,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+                               QProgressBar, QSpinBox, QStyle, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
+                               QVBoxLayout)
 
-from ..db import DATA_DIR
+from ..db import DATA_DIR, STATUS
 from ..scoring import SEVERITIES, severity_for
 from .widgets import Badge, Card, Page, button, label, row, text_box
 
@@ -63,7 +64,8 @@ class OverviewPage(Page):
         self.box.addLayout(lower, 1)
 
     def load(self, scan, findings, technologies, pages):
-        self.subtitle.setText(f"{scan['url']}  ·  started {scan['authorised_at']}" if scan else
+        unfinished = f"  ·  {STATUS[scan['status']]}" if scan and scan["status"] in ("stopped", "failed") else ""
+        self.subtitle.setText(f"{scan['url']}  ·  started {scan['authorised_at']}{unfinished}" if scan else
                               "Enter a URL above to start your first scan.")
         for severity, count in self.counts.items():
             count.setText(str(sum(f["severity"] == severity for f in findings)))
@@ -88,57 +90,168 @@ class OverviewPage(Page):
         self.status.style().polish(self.status)
 
 
+KIND, ID = Qt.ItemDataRole.UserRole, Qt.ItemDataRole.UserRole + 1
+
+
+def key(item):
+    return item.data(0, KIND), item.data(0, ID)
+
+
+class FolderTree(QTreeWidget):
+    """Reports where a drag ended. The database makes the move and the tree is then loaded again."""
+    dropped = Signal(object)  # folder id, or None for the top level
+
+    def dropEvent(self, event):
+        item = self.itemAt(event.position().toPoint())
+        onto = self.dropIndicatorPosition() == QAbstractItemView.DropIndicatorPosition.OnItem
+        if item and not (onto and item.data(0, KIND) == "folder"):
+            item = item.parent()
+        folder_id = item.data(0, ID) if item else None
+        event.setDropAction(Qt.DropAction.IgnoreAction)  # otherwise Qt removes the dragged rows itself
+        event.accept()
+        QTimer.singleShot(0, lambda: self.dropped.emit(folder_id))  # after Qt has finished with the drag
+
+
 class HistoryPage(Page):
     opened = Signal(int)
     deleted = Signal(int)
+    folder_added = Signal(str, object)  # name, parent folder id or None
+    folder_renamed = Signal(int, str)
+    folder_deleted = Signal(int)
+    moved = Signal(list, list, object)  # scan ids, folder ids, new parent folder id or None
 
     def __init__(self):
         super().__init__("History")
+        self.folders = []
         self.empty = label("No scans yet.", "muted")
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Target", "Started", "Issues", "Highest severity"])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.table.setColumnWidth(1, 180)
-        self.table.setColumnWidth(3, 160)
-        self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(40)
-        self.table.setShowGrid(False)
-        self.table.setTabKeyNavigation(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.itemActivated.connect(lambda item: self.opened.emit(self._selected()))
-        self.open_button = button("Open", lambda: self.opened.emit(self._selected()), "primary")
+        self.tree = FolderTree()
+        self.tree.setAccessibleName("Saved scans in folders")
+        self.tree.setHeaderLabels(["Target", "Started", "Issues", "Highest severity", "Status"])
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        for column, width in ((1, 170), (2, 80), (3, 140), (4, 130)):
+            self.tree.setColumnWidth(column, width)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.tree.dropped.connect(self._move)
+        self.tree.itemActivated.connect(lambda item: self._open(item))
+        self.tree.itemSelectionChanged.connect(self._sync)
+        self.new_button = button("New folder", self._add_folder,
+                                 tip="Created inside the selected folder, if there is one")
+        self.rename_button = button("Rename", self._rename)
+        self.move_button = button("Move to")
+        self.move_menu = QMenu(self.move_button)
+        self.move_menu.aboutToShow.connect(self._fill_move_menu)
+        self.move_button.setMenu(self.move_menu)
         self.delete_button = button("Delete", self._delete)
-        self.table.itemSelectionChanged.connect(self._sync)
+        self.open_button = button("Open", lambda: self._open(self.tree.selectedItems()[0]), "primary")
         self.box.addWidget(self.empty)
-        self.box.addWidget(self.table, 1)
-        self.box.addLayout(row(None, self.delete_button, self.open_button))
+        self.box.addWidget(self.tree, 1)
+        self.box.addLayout(row(self.new_button, self.rename_button, self.move_button, None, self.delete_button,
+                               self.open_button))
 
-    def load(self, scans):
-        self.table.setRowCount(len(scans))
-        for number, scan in enumerate(scans):
+    def _items(self):
+        iterator = QTreeWidgetItemIterator(self.tree)
+        while item := iterator.value():
+            yield item
+            iterator += 1
+
+    def load(self, scans, folders):
+        selected = {key(item) for item in self.tree.selectedItems()}
+        closed = {key(item) for item in self._items() if item.childCount() and not item.isExpanded()}
+        self.folders = folders
+        self.tree.clear()
+        top = self.tree.invisibleRootItem()
+        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        items = {}
+        for folder in folders:
+            item = items[folder["id"]] = QTreeWidgetItem([folder["name"]])
+            item.setIcon(0, icon)
+            item.setData(0, KIND, "folder")
+            item.setData(0, ID, folder["id"])
+        for folder in folders:
+            items.get(folder["parent_id"], top).addChild(items[folder["id"]])
+        for scan in scans:
             worst = severity_for(scan["top_score"]) if scan["issues"] else "None"
-            for column, text in enumerate((scan["url"], scan["authorised_at"], str(scan["issues"]), worst)):
-                self.table.setItem(number, column, QTableWidgetItem(text))
-            self.table.item(number, 0).setData(Qt.ItemDataRole.UserRole, scan["id"])
+            item = QTreeWidgetItem([scan["url"], scan["authorised_at"], str(scan["issues"]), worst,
+                                    STATUS[scan["status"]]])
+            item.setData(0, KIND, "scan")
+            item.setData(0, ID, scan["id"])
+            item.setToolTip(0, scan["url"])
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
+            items.get(scan["folder_id"], top).addChild(item)
+        for item in self._items():
+            item.setExpanded(key(item) not in closed)
+            item.setSelected(key(item) in selected)
         self.empty.setVisible(not scans)
         self._sync()
 
-    def _selected(self):
-        return self.table.item(self.table.currentRow(), 0).data(Qt.ItemDataRole.UserRole)
-
     def _sync(self):
-        for widget in (self.open_button, self.delete_button):
-            widget.setEnabled(bool(self.table.selectedItems()))
+        kinds = [item.data(0, KIND) for item in self.tree.selectedItems()]
+        self.open_button.setEnabled(kinds == ["scan"])
+        self.rename_button.setEnabled(kinds == ["folder"])
+        self.delete_button.setEnabled(len(kinds) == 1)
+        self.move_button.setEnabled(bool(kinds))
+
+    def _open(self, item):
+        if item.data(0, KIND) == "scan":
+            self.opened.emit(item.data(0, ID))
+
+    def _add_folder(self):
+        selected = self.tree.selectedItems()
+        inside = selected[0] if len(selected) == 1 and selected[0].data(0, KIND) == "folder" else None
+        name, ok = QInputDialog.getText(self, "New folder", f"Name of the new folder inside {inside.text(0)}:"
+                                        if inside else "Name of the new folder:")
+        if ok:
+            self.folder_added.emit(name, inside.data(0, ID) if inside else None)
+
+    def _rename(self):
+        item = self.tree.selectedItems()[0]
+        name, ok = QInputDialog.getText(self, "Rename folder", "New name:", text=item.text(0))
+        if ok:
+            self.folder_renamed.emit(item.data(0, ID), name)
+
+    def _moving(self):
+        """The selected items, without those that already move along with a selected folder."""
+        selected = {key(item) for item in self.tree.selectedItems()}
+        for item in self.tree.selectedItems():
+            above = item.parent()
+            while above and key(above) not in selected:
+                above = above.parent()
+            if not above:
+                yield key(item)
+
+    def _move(self, folder_id):
+        moving = list(self._moving())
+        self.moved.emit([i for kind, i in moving if kind == "scan"], [i for kind, i in moving if kind == "folder"],
+                        folder_id)
+
+    def _fill_move_menu(self):
+        self.move_menu.clear()
+        self.move_menu.addAction("Top level", lambda: self._move(None))
+        moving, folders = set(self._moving()), {f["id"]: f for f in self.folders}
+        places = []
+        for folder_id in folders:
+            path, above = [], folder_id
+            while above is not None and ("folder", above) not in moving:
+                path.insert(0, folders[above]["name"])
+                above = folders[above]["parent_id"]
+            if above is None:  # a folder cannot go inside itself
+                places.append((" / ".join(path), folder_id))
+        for path, folder_id in sorted(places, key=lambda place: place[0].casefold()):
+            self.move_menu.addAction(path.replace("&", "&&"), lambda f=folder_id: self._move(f))
 
     def _delete(self):
-        url = self.table.item(self.table.currentRow(), 0).text()
-        answer = QMessageBox.question(self, "Delete scan", f"Delete this scan of {url} and all its issues? "
-                                      "This cannot be undone.")
+        item = self.tree.selectedItems()[0]
+        folder = item.data(0, KIND) == "folder"
+        question = (f"Delete the folder {item.text(0)}? Everything in it moves up a level. No scans are deleted."
+                    if folder else
+                    f"Delete this scan of {item.text(0)} and all its issues? This cannot be undone.")
+        answer = QMessageBox.question(self, "Delete folder" if folder else "Delete scan", question)
         if answer == QMessageBox.StandardButton.Yes:
-            self.deleted.emit(self._selected())
+            (self.folder_deleted if folder else self.deleted).emit(item.data(0, ID))
 
 
 class SettingsPage(Page):

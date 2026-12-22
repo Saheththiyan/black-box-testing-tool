@@ -20,7 +20,7 @@ pre { background: #f4f6f5; border-radius: 7px; padding: 10px 12px; white-space: 
 def to_json(scan, findings, technologies, pages):
     skip = ("id", "scan_id")
     return json.dumps({
-        "target": scan["url"], "started": scan["authorised_at"],
+        "target": scan["url"], "started": scan["authorised_at"], "status": scan["status"],
         "technologies": [{k: t[k] for k in t.keys() if k not in skip} for t in technologies],
         "pages": pages,
         "issues": [{k: f[k] for k in f.keys() if k not in skip} for f in findings],
@@ -47,13 +47,15 @@ def to_html(scan, findings, technologies, pages):
     """Everything from the scanned site is escaped, and its URLs are shown as text rather than links."""
     counts = " ".join(_badge(s, f"{s} {sum(f['severity'] == s for f in findings)}") for s in SEVERITIES)
     tech = "".join(f"<li>{escape(t['name'])} {escape(t['version'])}</li>" for t in technologies)
+    unfinished = ("<p><strong>This scan did not finish, so this report is incomplete.</strong></p>"
+                  if scan["status"] in ("stopped", "failed") else "")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Security report: {escape(scan['url'])}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>{STYLE}</style></head><body>
 <h1>Security report</h1>
 <p class="muted url">{escape(scan['url'])} · scan started {escape(scan['authorised_at'])}</p>
-<p>{counts}</p>
+{unfinished}<p>{counts}</p>
 <p class="muted">This is an automated scan. It cannot reliably find business-logic or access-control flaws, so a short
 list does not mean the site is secure. Items marked Unconfirmed need checking by hand.</p>
 <h2>Technologies</h2>{f'<ul>{tech}</ul>' if tech else '<p>None identified.</p>'}

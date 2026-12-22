@@ -2,7 +2,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from blackbox.db import Database
 from blackbox.ui.window import Window
@@ -59,7 +59,7 @@ def test_scan_filter_rescore_and_history(window, serve):
     assert issues.details.badge.text() == "Critical  9.3"
     issues.search.clear()
     window.go("history")
-    assert window.history.table.rowCount() == 1
+    assert window.history.tree.topLevelItem(0).text(4) == "Complete"
     window.history.deleted.emit(window.scan_id)
     assert not window.db.scans() and issues.model.rowCount() == 0
 
@@ -77,6 +77,54 @@ def test_stop(window, serve):
     window.scan_button.click()
     wait_for(lambda: not window.runner.current)
     assert window.overview.status.text() == "Stopped."
+    assert window.db.scan(window.scan_id)["status"] == "stopped"
+    wait_for(lambda: "Stopped early" in window.overview.subtitle.text())
+
+
+def test_folders(window, monkeypatch):
+    history, db = window.history, window.db
+    scan_id = db.new_scan("https://a.example/")
+    db.set_status(scan_id, "done")
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: (names.pop(0), True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    names = ["R&D", "2026", "r&d"]
+    window.go("history")
+
+    def select(*texts):
+        history.tree.clearSelection()
+        for item in history._items():
+            item.setSelected(item.text(0) in texts)
+
+    def move_to(text):
+        history.move_menu.aboutToShow.emit()
+        next(a for a in history.move_menu.actions() if a.text() == text).trigger()
+
+    history.new_button.click()
+    select("R&D")
+    history.new_button.click()
+    select()
+    history.new_button.click()
+    assert "already a folder" in window.message.text() and len(db.folders()) == 2
+    select("https://a.example/")
+    assert history.open_button.isEnabled() and not history.rename_button.isEnabled()
+    move_to("R&&D / 2026")
+    top = history.tree.topLevelItem(0)
+    assert history.tree.topLevelItemCount() == 1 and top.child(0).child(0).text(0) == "https://a.example/"
+    assert not window.message.text()
+
+    select("R&D", "https://a.example/")  # the scan is inside the folder, so it must stay there
+    history.move_menu.aboutToShow.emit()
+    assert [a.text() for a in history.move_menu.actions()] == ["Top level"]
+    move_to("Top level")
+    assert history.tree.topLevelItemCount() == 1
+
+    history.tree.topLevelItem(0).setExpanded(False)
+    window.go("history")
+    assert not history.tree.topLevelItem(0).isExpanded()
+    select("2026")
+    history.delete_button.click()
+    assert [f["name"] for f in db.folders()] == ["R&D"]
+    assert db.scan(scan_id)["folder_id"] == db.folders()[0]["id"]
 
 
 def test_session(window, serve):

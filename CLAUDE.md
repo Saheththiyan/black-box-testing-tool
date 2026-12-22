@@ -23,6 +23,7 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
 - **`checks/__init__.py`**: `Context` lazily caches `home`, `pages` (from `crawl.crawl`) and `scripts` (same-host JS) so checks share one crawl. `ctx.report(kind, url, evidence)` redacts the session and builds a `Finding` via `issues.make`. `each_page(check)` adapts a per-page generator yielding `(kind, evidence, param)` and groups repeats across pages into one issue.
 - **`issues.py`**: `RULES` holds the title, fix, CWE and default CVSS vector for every `kind`. A check reports a kind, never free-form wording. An empty vector means informational.
 - **`scoring.py`**: CVSS 4.0 vector → score/severity (via the `cvss` package). Users can edit vectors in the UI, and `db` re-scores them.
+- **`db.py`**: SQLite storage. New `scans` columns go in `SCAN_COLUMNS`, which `_upgrade` adds to existing user databases on start. Each scan has a `uid` (stable across machines), a `status` (`STATUS`) and an optional folder. Deleting a folder moves its contents up a level and must never delete scans. Methods raise `ValueError` with text fit for the UI.
 - **`lookup.py`**: end-of-life data (endoflife.date) and CVEs (NVD). It sends only product and version, never the target.
 - **`report.py`**: HTML/JSON export.
 - A check that fails with a request/scope/OS error is logged and the scan carries on (`ChecksJob.work`). Any other exception fails the job.

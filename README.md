@@ -27,6 +27,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 2. Press **Scan**. The app follows links on the same host and checks each page it finds, 30 by default (change this in **Settings**). It never submits forms, and it skips links that look like they log out or delete something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
 4. Press **Export report** to save the scan as HTML (print it from a browser to get a PDF) or JSON.
+5. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Deleting a folder moves its contents up a level and never deletes scans.
 
 **Logged-in scan** (optional): paste a cookie or `Authorization` header, then press **Test session**. It is sent only to the target host and is never saved. Use a test account.
 

@@ -88,13 +88,14 @@ def apply(app, name):
         QCheckBox::indicator:focus { border: 2px solid %(accent)s; width: 14px; height: 14px; }
         QCheckBox::indicator:checked:focus { border-color: %(text)s; }
         QComboBox QAbstractItemView { background: %(panel)s; border: 1px solid %(line)s; }
-        QTableView { background: %(panel)s; border: 1px solid %(line)s; border-radius: 10px; gridline-color: transparent;
+        QTableView, QTreeView { background: %(panel)s; border: 1px solid %(line)s; border-radius: 10px; gridline-color: transparent;
                      selection-background-color: %(selected)s; selection-color: %(text)s; outline: 0; }
         QListWidget { background: transparent; border: 0; outline: 0; }
         QListWidget::item { border-bottom: 1px solid %(line)s; padding: 7px 2px; }
         QListWidget::item:selected { background: %(selected)s; color: %(text)s; }
-        QTableView:focus { border-color: %(accent)s; }
-        QTableView::item { border-bottom: 1px solid %(line)s; padding: 6px; }
+        QTableView:focus, QTreeView:focus { border-color: %(accent)s; }
+        QTableView::item, QTreeView::item { border-bottom: 1px solid %(line)s; padding: 6px; }
+        QTreeView::item:selected { background: %(selected)s; color: %(text)s; }
         QHeaderView { background: transparent; border: 0; }
         QHeaderView::section { background: transparent; color: %(muted)s; border: 0;
                                border-bottom: 1px solid %(line)s; padding: 8px 6px; }

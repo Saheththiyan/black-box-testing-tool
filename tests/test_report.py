@@ -17,3 +17,6 @@ def test_reports():
     assert "<script" not in page and page.count("&lt;script&gt;") == 5 and "High 8.7" in page
     parsed = json.loads(to_json(*data))
     assert parsed["issues"][0]["score"] == 8.7 and parsed["technologies"][0]["name"] == nasty
+    assert "did not finish" not in page and parsed["status"] == "running"
+    db.set_status(scan_id, "stopped")
+    assert "did not finish" in to_html(db.scan(scan_id), [], [], [])

@@ -1,6 +1,7 @@
 """SQLite storage. Lives outside the repo so scan data is never committed."""
 import os
 import sqlite3
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -11,6 +12,8 @@ DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scans (
     id INTEGER PRIMARY KEY, url TEXT NOT NULL, authorised_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS folders (
+    id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES folders(id), name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS findings (
     id INTEGER PRIMARY KEY, scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
     kind TEXT, title TEXT, category TEXT, url TEXT, param TEXT, evidence TEXT, confidence TEXT,
@@ -22,6 +25,13 @@ CREATE TABLE IF NOT EXISTS technologies (
     scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
     name TEXT, version TEXT, cpe TEXT, source TEXT, UNIQUE (scan_id, name, version));
 """
+# Added after the first release, so databases that already exist get them too.
+SCAN_COLUMNS = {
+    "uid": "TEXT",
+    "status": "TEXT NOT NULL DEFAULT ''",
+    "folder_id": "INTEGER REFERENCES folders(id)",
+}
+STATUS = {"running": "Running", "done": "Complete", "stopped": "Stopped early", "failed": "Failed", "": "Not recorded"}
 # Two tools seeing the same version give the same text, so it is kept once.
 VERSION_KINDS = ("known-cves", "eol", "outdated")
 CONFIDENCE = ["Unconfirmed", "Likely", "Confirmed"]
@@ -36,10 +46,28 @@ class Database:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
+        self._upgrade()
+
+    def _upgrade(self):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            existing = {row["name"] for row in self.db.execute("PRAGMA table_info(scans)")}
+            for name, definition in SCAN_COLUMNS.items():
+                if name not in existing:
+                    self.db.execute(f"ALTER TABLE scans ADD COLUMN {name} {definition}")
+            for row in self.db.execute("SELECT id FROM scans WHERE uid IS NULL").fetchall():
+                self.db.execute("UPDATE scans SET uid = ? WHERE id = ?", (str(uuid.uuid4()), row["id"]))
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS scans_uid ON scans (uid)")
+            # Nothing is running yet, so these were cut off when the app closed.
+            self.db.execute("UPDATE scans SET status = 'stopped' WHERE status = 'running'")
 
     def new_scan(self, url):
         now = datetime.now().isoformat(" ", "seconds")
-        return self.db.execute("INSERT INTO scans (url, authorised_at) VALUES (?, ?)", (url, now)).lastrowid
+        return self.db.execute("INSERT INTO scans (url, authorised_at, uid, status) VALUES (?, ?, ?, 'running')",
+                               (url, now, str(uuid.uuid4()))).lastrowid
+
+    def set_status(self, scan_id, status):
+        self.db.execute("UPDATE scans SET status = ? WHERE id = ?", (status, scan_id))
 
     def scans(self):
         return self.db.execute("""
@@ -51,6 +79,61 @@ class Database:
 
     def delete_scan(self, scan_id):
         self.db.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
+
+    def folders(self):
+        return self.db.execute("SELECT * FROM folders ORDER BY name COLLATE NOCASE").fetchall()
+
+    def _names_in(self, parent_id, besides=None):
+        return {f["name"].casefold() for f in self.folders() if f["parent_id"] == parent_id and f["id"] != besides}
+
+    def _free_name(self, name, parent_id, besides=None):
+        """Return the tidied name, or raise ValueError with a message fit for the UI."""
+        name = name.strip()
+        if not name:
+            raise ValueError("Enter a name for the folder.")
+        if name.casefold() in self._names_in(parent_id, besides):
+            raise ValueError(f"There is already a folder called {name} here. Choose another name.")
+        return name
+
+    def add_folder(self, name, parent_id=None):
+        return self.db.execute("INSERT INTO folders (name, parent_id) VALUES (?, ?)",
+                               (self._free_name(name, parent_id), parent_id)).lastrowid
+
+    def rename_folder(self, folder_id, name):
+        parent_id = self.db.execute("SELECT parent_id FROM folders WHERE id = ?", (folder_id,)).fetchone()[0]
+        self.db.execute("UPDATE folders SET name = ? WHERE id = ?",
+                        (self._free_name(name, parent_id, folder_id), folder_id))
+
+    def move(self, scan_ids, folder_ids, parent_id):
+        """Move scans and folders into a folder, or to the top level if parent_id is None. All of them or none."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            folders = {f["id"]: f for f in self.folders()}
+            above = parent_id
+            while above is not None:
+                if above in folder_ids:
+                    raise ValueError("A folder cannot be moved into itself.")
+                above = folders[above]["parent_id"]
+            for folder_id in folder_ids:
+                self._free_name(folders[folder_id]["name"], parent_id, folder_id)
+                self.db.execute("UPDATE folders SET parent_id = ? WHERE id = ?", (parent_id, folder_id))
+            for scan_id in scan_ids:
+                self.db.execute("UPDATE scans SET folder_id = ? WHERE id = ?", (parent_id, scan_id))
+
+    def delete_folder(self, folder_id):
+        """Remove a folder. Its scans and subfolders move up a level, so no scan is ever deleted with it."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            folders = self.folders()
+            parent_id = next(f["parent_id"] for f in folders if f["id"] == folder_id)
+            self.db.execute("UPDATE scans SET folder_id = ? WHERE folder_id = ?", (parent_id, folder_id))
+            for child in [f for f in folders if f["parent_id"] == folder_id]:
+                taken, name, number = self._names_in(parent_id, folder_id), child["name"], 2
+                while name.casefold() in taken:
+                    name, number = f"{child['name']} ({number})", number + 1
+                self.db.execute("UPDATE folders SET parent_id = ?, name = ? WHERE id = ?",
+                                (parent_id, name, child["id"]))
+            self.db.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
 
     def add_finding(self, scan_id, finding):
         """Store a finding, merging it with the same issue already reported by another tool."""

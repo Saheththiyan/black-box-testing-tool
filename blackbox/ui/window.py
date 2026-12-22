@@ -53,6 +53,11 @@ class Window(QMainWindow):
         self.issues.export_clicked.connect(self._choose_export)
         self.history.opened.connect(self.open_scan)
         self.history.deleted.connect(self._delete_scan)
+        for signal, action in ((self.history.folder_added, self.db.add_folder),
+                               (self.history.folder_renamed, self.db.rename_folder),
+                               (self.history.folder_deleted, self.db.delete_folder),
+                               (self.history.moved, self.db.move)):
+            signal.connect(lambda *values, action=action: self._arrange(action, *values))
         self.preferences.changed.connect(self.apply_theme)
         self.runner.changed.connect(self._sync)
         QApplication.styleHints().colorSchemeChanged.connect(lambda: self.apply_theme())
@@ -141,7 +146,18 @@ class Window(QMainWindow):
         self.nav[name].setChecked(True)
         self.stack.setCurrentWidget(self.pages[name])
         if name == "history":
-            self.history.load(self.db.scans())
+            self._load_history()
+
+    def _load_history(self):
+        self.history.load(self.db.scans(), self.db.folders())
+
+    def _arrange(self, action, *values):
+        try:
+            action(*values)
+        except ValueError as error:
+            return self._show_message(str(error))
+        self._show_message("")
+        self._load_history()
 
     def _open_severity(self, severity):
         self.issues.show_severity(severity)
@@ -200,13 +216,17 @@ class Window(QMainWindow):
         job.finding.connect(lambda finding: self._store(self.db.add_finding, job.scan_id, finding))
         job.technology.connect(lambda *tech: self._store(self.db.add_technology, job.scan_id, *tech))
         job.page.connect(lambda url: self._store(self.db.add_page, job.scan_id, url))
-        job.finished.connect(lambda *_: self.refresh_timer.start())
+        job.finished.connect(lambda status, _: self._job_finished(job.scan_id, status))
         self.runner.submit(job)
 
     def _store(self, save, *values):
         save(*values)
         if not self.refresh_timer.isActive():
             self.refresh_timer.start()
+
+    def _job_finished(self, scan_id, status):
+        self._store(self.db.set_status, scan_id, status)
+        self._load_history()
 
     def _progress(self, done, total, text):
         self.overview.bar.setMaximum(total)
@@ -252,7 +272,7 @@ class Window(QMainWindow):
         if scan_id == self.scan_id:
             self.scan_id = None
             self.refresh()
-        self.history.load(self.db.scans())
+        self._load_history()
 
     def _set_vector(self, finding_id, vector):
         self.db.set_vector(finding_id, vector)
