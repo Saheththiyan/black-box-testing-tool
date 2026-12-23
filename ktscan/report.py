@@ -1,9 +1,10 @@
 """Exports one scan as a printable HTML page or as JSON."""
 import json
+import re
 from base64 import b64encode
 from html import escape
 
-from .scoring import SEVERITIES, version_of
+from .scoring import SEVERITIES, severity_for, version_of
 from .ui.theme import SEVERITY
 
 STYLE = """
@@ -15,6 +16,9 @@ h1 { font-size: 26px; margin-bottom: 4px; } h2 { font-size: 19px; margin-top: 36
 .issue p { margin: 8px 0; } .issue h3 { margin-top: 8px; break-after: avoid; }
 pre { background: #f4f6f5; border-radius: 7px; padding: 10px 12px; white-space: pre-wrap; font-size: 13px; }
 .shot { display: block; max-width: 100%; border: 1px solid #d9e0dd; border-radius: 7px; margin: 10px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; } tr { break-inside: avoid; }
+th, td { border-bottom: 1px solid #d9e0dd; padding: 7px 10px 7px 0; text-align: left; vertical-align: top; }
+td:nth-child(-n+2) { white-space: nowrap; } a { color: #0b6b5d; }
 @media print { body { margin: 0; max-width: none; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 """
 
@@ -36,6 +40,22 @@ def _badge(severity, text):
     return f'<span class="badge" style="background:{background};color:{color}">{escape(text)}</span>'
 
 
+# A line as Lookup.assess writes it: score, CVE number, description.
+CVE_LINE = re.compile(r"^ *([\d.]+|n/a)  (CVE-\d{4}-\d+)  (.*)$", re.M)
+
+
+def _evidence(f):
+    cves = CVE_LINE.findall(f["evidence"]) if f["kind"] == "known-cves" else []
+    if not cves:
+        return f"<pre>{escape(f['evidence'])}</pre>"
+    rows = "".join(
+        f"<tr><td>{score if score == 'n/a' else _badge(severity_for(float(score)), score)}</td>"
+        f'<td><a href="https://nvd.nist.gov/vuln/detail/{cve}" target="_blank" rel="noreferrer">{cve}</a></td>'
+        f"<td>{escape(text)}</td></tr>" for score, cve, text in cves)
+    return (f"<p>{escape(CVE_LINE.split(f['evidence'])[0].strip())}</p><table><thead><tr><th>Score</th><th>CVE</th>"
+            f"<th>Description</th></tr></thead><tbody>{rows}</tbody></table>")
+
+
 def _issue(f, image):
     score = f"{f['severity']} {f['score']:.1f}" if f["score"] else f["severity"]
     param = f"<br>Item: {escape(f['param'])}" if f["param"] else ""
@@ -46,7 +66,7 @@ def _issue(f, image):
             if image else "")
     return (f"<section class=issue>{_badge(f['severity'], score)}<h3>{escape(f['title'])}</h3>"
             f"<p class=url>{escape(f['url'])}{param}</p><p class=muted>{meta}</p>"
-            f"<pre>{escape(f['evidence'])}</pre>{shot}"
+            f"{_evidence(f)}{shot}"
             f"<p><strong>How to fix:</strong> {escape(f['fix'])}</p>{vector}</section>")
 
 
