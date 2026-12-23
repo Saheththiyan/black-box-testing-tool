@@ -40,12 +40,18 @@ SUDO=sudo; [[ $EUID -eq 0 ]] && SUDO=""
 
 echo "This will:"
 echo "  1. install with apt: ${LIBRARIES[*]}"
+echo "     and Chromium, which takes the screenshots, unless you have it or Google Chrome"
 echo "  2. create a Python environment in $DATA_DIR/venv"
 echo "  3. add Black Box Testing Tool to your applications menu"
 ask "Continue?" || exit 0
 
 $SUDO apt-get update
 $SUDO apt-get install -y "${LIBRARIES[@]}"
+# Ubuntu names the package differently. The app works without a browser, so failing here must not stop the install.
+if ! command -v chromium >/dev/null && ! command -v google-chrome >/dev/null; then
+    $SUDO apt-get install -y chromium || $SUDO apt-get install -y chromium-browser \
+        || echo "Chromium could not be installed, so scans will have no screenshots."
+fi
 
 mkdir -p -m 700 "$DATA_DIR"
 python3 -m venv "$DATA_DIR/venv"

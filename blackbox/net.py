@@ -143,8 +143,9 @@ class Client:
             raise Stopped
         self._next = time.monotonic() + self.interval
 
-    def request(self, method, url, headers=None, login=True, redirects=5, **kwargs):
-        """Send one request. Follows redirects only while they stay on the target host."""
+    def request(self, method, url, headers=None, login=True, redirects=5, wait=15, **kwargs):
+        """Send one request. Follows redirects only while they stay on the target host. Gives up after wait seconds
+        of silence, or twice that in all."""
         url = urljoin(self.target.url, url)
         while True:
             if not self.in_scope(url):
@@ -154,9 +155,9 @@ class Client:
             # A session captured over HTTPS must not be repeated over plain HTTP.
             if login and not (self.target.scheme == "https" and url.startswith("http:")):
                 sent |= self.session.headers
-            response = self._http.request(method, url, headers=sent | (headers or {}), timeout=(8, 15),
+            response = self._http.request(method, url, headers=sent | (headers or {}), timeout=(min(8, wait), wait),
                                           allow_redirects=False, stream=True, **kwargs)
-            self._read_body(response)
+            self._read_body(response, 2 * wait)
             location = response.headers.get("Location")
             if not (response.is_redirect and location and redirects):
                 return response
@@ -168,8 +169,8 @@ class Client:
                 method = "GET"
                 kwargs.pop("data", None)
 
-    def _read_body(self, response):
-        body, deadline = b"", time.monotonic() + 30
+    def _read_body(self, response, limit):
+        body, deadline = b"", time.monotonic() + limit
         with response:
             for chunk in response.iter_content(65536):
                 body += chunk

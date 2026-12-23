@@ -49,13 +49,17 @@ def security_headers(page):
         yield "permissions-missing", "The response has no Permissions-Policy header.", ""
 
 
+def hide_cookie(line):
+    name, _, rest = line.partition("=")
+    return f"Set-Cookie: {name.strip()}=[value hidden];{';'.join(rest.split(';')[1:])}"
+
+
 def cookies(page):
     for line in page.raw.headers.getlist("Set-Cookie"):
         name, _, rest = line.partition("=")
         name = name.strip()
         flags = {part.partition("=")[0].strip().lower() for part in rest.split(";")[1:]}
-        attributes = ";".join(rest.split(";")[1:])
-        shown = f"Set-Cookie: {name}=[value hidden];{attributes}"
+        shown = hide_cookie(line)
         if "secure" not in flags and page.url.startswith("https:"):
             yield "cookie-secure", shown, name
         if "httponly" not in flags:

@@ -1,6 +1,8 @@
+import os
+
 import pytest
 
-from blackbox import db, lookup
+from blackbox import db, lookup, screenshots
 
 
 @pytest.fixture(autouse=True)
@@ -12,3 +14,5 @@ def isolated(tmp_path, monkeypatch):
         raise lookup.requests.ConnectionError("offline in tests")
     monkeypatch.setattr(lookup.requests, "get", offline)
     monkeypatch.setattr(lookup, "SPACING", 0)
+    # Containers such as the one in CI run as root and cannot use the browser's sandbox.
+    monkeypatch.setattr(screenshots, "SANDBOX", os.geteuid() != 0)
