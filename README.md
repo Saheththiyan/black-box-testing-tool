@@ -26,8 +26,9 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 1. Enter a URL and tick **I am authorised to test this**.
 2. Press **Scan**. The app follows links on the same host and checks each page it finds, 30 by default (change this in **Settings**). It never submits forms, and it skips links that look like they log out or delete something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
-4. Press **Export report** to save the scan as HTML (print it from a browser to get a PDF) or JSON.
-5. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Deleting a folder moves its contents up a level and never deletes scans.
+4. Each issue gets a screenshot with its address and the time, taken at the end of the scan. You can view, retake or remove it. **Check screenshots before you share a report**, above all after a logged-in scan, because pages can show personal data.
+5. Press **Export report** to save the scan, with its screenshots, as HTML (print it from a browser to get a PDF) or JSON.
+6. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Deleting a folder moves its contents up a level and never deletes scans.
 
 **Logged-in scan** (optional): paste a cookie or `Authorization` header, then press **Test session**. It is sent only to the target host and is never saved. Use a test account.
 
@@ -40,9 +41,15 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 - **Encryption:** certificate, old TLS versions, passwords or content sent over HTTP
 - **Versions:** detected technologies, unsupported versions and known CVEs
 
+## Screenshots
+
+Problems you can see on a page, such as an error or a directory listing, get a picture of the page. Headers, cookies and versions get a picture of the server's response with the important line highlighted. Exposed `.env` files, diagnostics pages and leaked keys get a picture of the masked evidence, never of the secrets.
+
+The browser can only reach the target, through the same limits as the scan. Content from other sites is blocked, so some pages look plainer than usual. Screenshots need Chromium or Google Chrome, which `install.sh` adds, and do not work when the app runs as root. You can turn them off in **Settings**.
+
 ## Privacy
 
-There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans are stored only on your computer, in `~/.local/share/black-box-testing-tool`.
+There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans and screenshots are stored only on your computer, in `~/.local/share/black-box-testing-tool`.
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 
