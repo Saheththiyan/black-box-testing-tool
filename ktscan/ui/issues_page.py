@@ -252,7 +252,7 @@ class Details(Card):
             self.shot.setPixmap(self.image.scaled(360, 240, Qt.AspectRatioMode.KeepAspectRatio,
                                                   Qt.TransformationMode.SmoothTransformation))
         else:
-            self.shot.setText("None yet. It is taken at the end of a scan.")
+            self.shot.setText("None. Some issues, such as an old TLS version, cannot be shown in a browser.")
         self.shot.setAccessibleName("Screenshot of the evidence" if taken else "")
         self.take.setText("Retake" if taken else "Take")
         self.view.setEnabled(taken)

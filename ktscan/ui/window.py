@@ -208,7 +208,7 @@ class Window(QMainWindow):
         self.issues.details.issue_id = None
         job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value(),
                         self.preferences.nvd_key.text().strip(), self.preferences.pages.value(),
-                        self.db.scan(self.scan_id)["authorised_at"] if self.preferences.screenshots.isChecked() else "")
+                        self.preferences.screenshots.isChecked())
         job.log.connect(self.overview.log.appendPlainText)
         job.progress.connect(self._progress)
         job.finished.connect(self._checks_finished)
@@ -278,8 +278,7 @@ class Window(QMainWindow):
             return self._show_message("Tick the authorisation box first: this sends requests to the target.")
         issue = next(f for f in self.db.findings(self.scan_id) if f["id"] == finding_id)
         finding = Finding(**{name: issue[name] for name in Finding.__dataclass_fields__})
-        self.retake = job = ScreenshotJob(self.scan_id, *inputs, self.preferences.rate.value(), finding,
-                                          scan["authorised_at"])
+        self.retake = job = ScreenshotJob(self.scan_id, *inputs, self.preferences.rate.value(), finding)
         job.screenshot.connect(lambda finding, image: self._store(self.db.add_screenshot, job.scan_id, finding, image))
         job.finished.connect(self._screenshot_taken)
         self.refresh()

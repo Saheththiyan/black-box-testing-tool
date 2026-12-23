@@ -25,7 +25,9 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
 - **`scoring.py`**: CVSS 4.0 vector → score/severity (via the `cvss` package). Users can edit vectors in the UI, and `db` re-scores them.
 - **`db.py`**: SQLite storage. New `scans` columns go in `SCAN_COLUMNS`, which `_upgrade` adds to existing user databases on start. Each scan has a `uid` (stable across machines), a `status` (`STATUS`) and an optional folder. Deleting a folder moves its contents up a level and must never delete scans. Methods raise `ValueError` with text fit for the UI.
 - **`lookup.py`**: end-of-life data (endoflife.date) and CVEs (NVD). It sends only product and version, never the target.
-- **`screenshots.py`**: one PNG per finding, taken at the end of `ChecksJob.work` or by `ScreenshotJob` (Retake), using Playwright with the system Chromium or Chrome. The browser must never reach the network itself: `_fetch` answers its requests through `ctx.client`, or for other hosts through a client without the pasted login, and `LOCKDOWN` blocks what routing misses (preconnect, WebRTC). Only GET is allowed, and a public target cannot load private addresses. Screenshots deliberately show secrets the site exposes, because the client must see them, but never the tester's own login. `ON_PAGE` lists the kinds shown as a real page; the rest are drawn from the response or the evidence.
+- **`screenshots.py`**: at most one PNG per finding, taken at the end of `ChecksJob.work` or by `ScreenshotJob` (Retake). Playwright drives a real, headed system Chromium or Chrome on a private Xvfb screen, and `_photo` reads the whole window from Xvfb's framebuffer file. `_Camera.shoot` maps each kind to proof: `_window` (the page, or its source with the text selected and framed) or `_headers` (the real response, with the absent header marked). An image must add proof beyond the written evidence; if there is none, return `None`. Never draw imitation browser UI.
+  - Network: `_fetch` answers the browser's requests through `ctx.client`, or for other hosts through a client without the pasted login. `_lockdown` blocks what routing misses (preconnect, WebRTC). On HTTPS the main page connects directly to the target, so that the address bar tells the truth. Only GET is allowed, and a public target cannot load private addresses.
+  - Screenshots deliberately show secrets the site exposes, because the client must see them, but never the tester's own login.
 - **`report.py`**: HTML/JSON export, with screenshots embedded.
 - A check that fails with a request/scope/OS error is logged and the scan carries on (`ChecksJob.work`). Any other exception fails the job.
 
@@ -34,7 +36,7 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
 1. Add the kind to `RULES` in `issues.py`.
 2. Write `def x(ctx)` (calls `ctx.report`), or `def x(page)` that yields tuples and is wrapped in `each_page`, under `checks/`.
 3. Register it in `CHECKS`.
-4. If the problem is visible on the page, add the kind to `ON_PAGE` in `screenshots.py`.
+4. Say how to prove it in `_Camera.shoot` in `screenshots.py`: add the kind to `ON_PAGE` if opening the address shows it.
 5. Test that it fires on the `Weak` handler in `tests/test_core.py` and stays silent on `Strict`.
 
 Rules:
@@ -46,7 +48,7 @@ Rules:
 
 ## Tests
 
-- `tests/test_screenshots.py` and one test in `test_ui.py` need Chromium or Google Chrome installed.
+- `tests/test_screenshots.py` and one test in `test_ui.py` need Xvfb, and Chromium or Google Chrome.
 - Tests start local `http.server` handlers and never touch the internet.
 - `tests/conftest.py` autouse fixture redirects `db.DATA_DIR` to tmp and makes `lookup.requests.get` raise, so lookups are offline.
 - Test fixtures build fake secrets at run time (e.g. `"sk_" + "live_" + ...`) so secret scanners do not flag them. Keep that pattern.

@@ -27,7 +27,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 1. Enter a URL and tick **I am authorised to test this**.
 2. Press **Scan**. The app follows links on the same host and checks each page it finds, 30 by default (change this in **Settings**). It never submits forms, and it skips links that look like they log out or delete something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
-4. Each issue gets a screenshot with its address and the time, taken at the end of the scan. You can view, retake or remove it.
+4. At the end of a scan, KTScan takes a screenshot for each issue that can be shown. You can view, retake or remove it.
 5. Press **Export report** to save the scan, with its screenshots, as HTML (print it from a browser to get a PDF) or JSON.
 6. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Deleting a folder moves its contents up a level and never deletes scans.
 
@@ -44,11 +44,20 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 
 ## Screenshots
 
-Problems you can see on a page, such as an error, a directory listing or an exposed `.env` file, get a picture of the page. Headers, cookies and versions get a picture of the server's response with the important line highlighted. Leaked keys are shown where they stand in the file.
+KTScan opens the site in a real Chromium or Chrome window on an invisible screen and takes a picture of the whole window, with the time below it.
+
+![A browser window showing jquery.min.js with the text jQuery v1.7.0 framed in red, from a demo site](docs/evidence.png)
+
+- **Pages:** error pages, directory listings and exposed files such as `.env` are shown as a visitor sees them.
+- **Versions, leaked keys and code:** the file or page source that contains the text is opened, with the text selected and framed in red.
+- **Headers and cookies:** the server's request and response are listed, with the weak or missing header marked.
+- **No picture:** issues that a browser cannot show, such as an old TLS version, or a version whose source is not found again, have written evidence only.
+
+**Screenshots show real passwords and keys that the site exposes, and logged-in pages can show personal data. Send reports only to the owner of the site, over a secure channel.** Your own pasted login is not sent to other sites, and it is hidden if a page repeats it.
 
 **Screenshots show real passwords and keys that the site exposes, and logged-in pages can show personal data. Send reports only to the owner of the site, over a secure channel.** Your own pasted login is hidden.
 
-Pages load content from other sites, such as fonts and scripts, as they would for a visitor. Your pasted login is never sent there. Requests that could change data, such as form submissions, are blocked. Screenshots need Chromium or Google Chrome, which `install.sh` adds, and do not work when the app runs as root. You can turn them off in **Settings**.
+Pages load content from other sites, such as fonts and scripts, as they would for a visitor. Requests that could change data, such as form submissions, are blocked. Screenshots need Xvfb and Chromium or Google Chrome, which `install.sh` adds, and do not work when the app runs as root. You can turn them off in **Settings**.
 
 ## Privacy
 

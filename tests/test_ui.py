@@ -87,7 +87,7 @@ def test_screenshots(window, serve, tmp_path):
     window.preferences.pages.setValue(1)
     scan(window, serve(Strict))
     details, images = window.issues.details, window.db.screenshots(window.scan_id)
-    assert len(images) == window.issues.model.rowCount() > 0
+    assert len(images) == window.issues.model.rowCount() > 0, window.overview.log.toPlainText()
     window.issues.table.selectRow(0)
     assert details.take.text() == "Retake" and not details.image.isNull()
     window.export_report(tmp_path / "r.html")

@@ -1,10 +1,14 @@
 import http.server
 import re
 import socket
+import ssl
+import subprocess
 import threading
 import time
 
 import pytest
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QApplication
 
 from ktscan import screenshots
 from ktscan.checks import CHECKS, Context
@@ -13,17 +17,53 @@ from ktscan.net import Client, OutOfScope, Session, Stopped, parse_target
 from test_core import STRIPE, Weak, serve  # noqa: F401
 
 
-@pytest.fixture
-def drawn(monkeypatch):
-    """The HTML behind each image, so tests can read what an image says."""
-    pages = []
-    draw = screenshots._Camera._draw
+@pytest.fixture(autouse=True)
+def app():
+    return QApplication.instance() or QApplication([])
 
-    def record(self, url, when, content):
-        pages.append((url, when, content))
-        return draw(self, url, when, content)
-    monkeypatch.setattr(screenshots._Camera, "_draw", record)
-    return pages
+
+@pytest.fixture
+def shown(monkeypatch):
+    """What each image shows: (address, framed text, whether it is the source) or the marked header rows."""
+    shots, camera = [], screenshots._Camera
+    window, headers, row = camera._window, camera._headers, camera._row
+
+    def record_window(self, url, find="", source=False, warn=False):
+        image = window(self, url, find, source, warn)
+        if image:
+            shots.append((url, find, source))
+        return image
+
+    def record_headers(self, *args, **kwargs):
+        rows.clear()
+        image = headers(self, *args, **kwargs)
+        shots.append([r for r in rows])
+        return image
+
+    def record_row(self, name, value, mark=""):
+        rows.append((name, value, mark))
+        return row(self, name, value, mark)
+    rows = []
+    monkeypatch.setattr(camera, "_window", record_window)
+    monkeypatch.setattr(camera, "_headers", record_headers)
+    monkeypatch.setattr(camera, "_row", record_row)
+    return shots
+
+
+@pytest.fixture
+def certificate(tmp_path):
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=x",
+                    "-keyout", tmp_path / "k", "-out", tmp_path / "c"], check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / "c", tmp_path / "k")
+    return context
+
+
+def red(image):
+    """How many pixels have the colour of the frame."""
+    picture = QImage.fromData(image)
+    return sum(picture.pixelColor(x, y).name() == "#e00000"
+               for x in range(0, picture.width(), 2) for y in range(0, picture.height(), 2))
 
 
 def context(url, session=Session(), found=None):
@@ -34,34 +74,48 @@ def context(url, session=Session(), found=None):
     return ctx
 
 
-def test_every_issue_gets_an_image(serve, drawn):
-    found, images = [], []
-    session = Session.parse("sid=mysessionsecret")
-    ctx = context(serve(Weak), session, found)
+def test_images_prove_the_issues(serve, shown):
+    found, images = [], {}
+    ctx = context(serve(Weak), Session.parse("sid=mysessionsecret"), found)
     for _, check in CHECKS:
         check(ctx)
-    found.append(make("outdated", ctx.target.url, "jQuery 3.4.1 was detected. The latest is 3.7.1.", "test"))
-    found.append(make("eol", ctx.target.url, "PHP 5.6.1 was detected.\n" + "CVE\n" * 100, "test"))
-    found.append(make("eol", ctx.target.url, "Nginx 9.9.9 was detected.", "test"))
-    screenshots.take(ctx, found, lambda finding, image: images.append((finding, image)), "2026-01-01 10:00:00")
-    assert len(images) == len(found) == len(drawn), ctx.messages
-    assert all(image.startswith(b"\x89PNG") for _, image in images)
-    text = repr(drawn)
-    assert "supersecretvalue" not in text and "mysessionsecret" not in text  # the tester's own logins
-    by_kind = {finding.kind: page for (finding, _), page in zip(images, drawn)}
-    assert "<img" in by_kind["listing"][2] and by_kind["listing"][0].endswith("/static/")
-    assert "<img" in by_kind["exposed-env"][2] and by_kind["exposed-env"][0].endswith("/.env")
-    assert f"<mark>{STRIPE}</mark>" in by_kind["leaked-key"][2]
+    site = ctx.target.url
+    detected = [make("outdated", site, "jQuery 3.4.1 was detected.", "test"),
+                make("eol", site, "PHP 5.6.1 was detected.", "test"),
+                make("eol", site, "Nginx 9.9.9 was detected.", "test")]
+    order = []
+    screenshots.take(ctx, found + detected, lambda f, image: (order.append(f), images.update({id(f): image})))
+    assert len(order) == len(shown) == len(found) + 2, ctx.messages
+    assert "Nginx" not in repr(shown) and detected[2] not in order  # nothing shows it, so nothing is claimed
+    assert all(image.startswith(b"\x89PNG") for image in images.values())
+    assert "supersecretvalue" not in repr(shown) and "mysessionsecret" not in repr(shown)
+    by_kind = {f.kind: shot for f, shot in zip(order, shown)}
+    assert by_kind["exposed-env"] == (site + ".env", "", False)
     assert re.search(r"/[0-9a-f]{16}$", by_kind["error-trace"][0])
-    assert "<mark>Set-Cookie: sid=[value hidden]; Path=/</mark>" in by_kind["cookie-httponly"][2]
-    assert "Captured" in by_kind["cookie-httponly"][1] and "scan started 2026" in by_kind["cors-credentials"][1]
-    jquery, php, nginx = drawn[-3:]
-    assert jquery[0].endswith("/static/app.js") and "<mark>jQuery v3.4.1</mark>" in jquery[2]
-    assert "<mark>X-Powered-By: PHP/5.6.1</mark>" in php[2] and php[2].count("CVE") == 14
-    assert "<mark>" not in nginx[2]  # nothing on the site shows it, so nothing is claimed
+    assert by_kind["leaked-key"] == (site + "static/app.js", STRIPE, True)  # served as HTML
+    assert by_kind["html-comment"] == (site, "TODO remove password", True)
+    assert by_kind["outdated"] == (site + "static/app.js", "jQuery v3.4.1", False)
+    assert red(images[id(detected[0])]) > 50 and not red(images[id(next(f for f in order if f.kind == "robots"))])
+    assert ("X-Powered-By", "PHP/5.6.1", "found") in by_kind["eol"]
+    assert ("Content-Security-Policy", "not sent by the server", "absent") in by_kind["csp-missing"]
+    assert [r for r in by_kind["cookie-httponly"] if r[2]] == [
+        ("Set-Cookie", "sid=[value hidden]; Path=/", "found"), ("Cookie sid", "HttpOnly is not set", "absent")]
+    assert ("Origin", "https://origin-check.example", "") in by_kind["cors-credentials"]
+    assert ("Access-Control-Allow-Credentials", "true", "found") in by_kind["cors-credentials"]
 
 
-def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, drawn):
+def test_bad_certificate(serve, certificate, shown):
+    url = serve(Weak, certificate)
+    ctx, images = context(url), []
+    findings = [make("cert-invalid", url, "self-signed", "test"), make("listing", url + "static/", "x", "test"),
+                make("tls-old", url, "x", "test")]
+    screenshots.take(ctx, findings, lambda f, image: images.append(image))
+    assert len(images) == 2 and images[0] != images[1]
+    assert "Outdated TLS" in ctx.messages[-1]
+
+
+@pytest.mark.parametrize("secure", [False, True])
+def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, certificate, secure):
     """A hostile page tries every way out. Only plain content may be fetched, without the login."""
     hits = []
 
@@ -120,13 +174,13 @@ def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, drawn
 
         def log_message(self, *args):
             pass
-    url = serve(Hostile)
+    url = serve(Hostile, certificate if secure else None)
     ctx, images = context(url, Session.parse("sid=mysessionsecret")), []
     started = time.monotonic()
-    screenshots.take(ctx, [make("no-https", url, "x", "test")], lambda *shot: images.append(shot), "")
-    assert time.monotonic() - started < 7  # one wait for the address that hangs, not two
+    screenshots.take(ctx, [make("no-https", url, "x", "test")], lambda *shot: images.append(shot))
+    assert time.monotonic() - started < 12  # one wait for the address that hangs, not two
     tcp.close(), udp.close()
-    assert len(images) == 1 and "requests that could change data were blocked" in drawn[0][1]
+    assert len(images) == 1, ctx.messages
     assert not hits
     assert set(outside) == {("GET", path, None, True) for path in ("/moved", "/image", "/frame")}
     assert set(seen) == {("GET", "/"), ("GET", "/reset.css"), ("GET", "/poll?1")}
@@ -137,10 +191,10 @@ def test_stop_and_missing_browser(serve, monkeypatch):
     finding = make("no-https", ctx.target.url, "x", "test")
     ctx.client.stop.set()
     with pytest.raises(Stopped):
-        screenshots.take(ctx, [finding], None, "")
+        screenshots.take(ctx, [finding], None)
     monkeypatch.setattr(screenshots, "BROWSERS", ())
-    with pytest.raises(screenshots.ScreenshotError, match="install.sh"):
-        screenshots.take(ctx, [finding], None, "")
+    with pytest.raises(screenshots.ScreenshotError, match="Install KTScan again"):
+        screenshots.take(ctx, [finding], None)
 
 
 def test_public_site_cannot_show_the_testers_network():

@@ -75,12 +75,12 @@ def explain(error):
 class ChecksJob(ThreadJob):
     """The Python checks that run when a URL is scanned."""
 
-    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30, started=""):
+    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30, take_screenshots=True):
         super().__init__("checks", "Python checks", scan_id)
         self.lookup = Lookup(nvd_key, self.stopping, self.log.emit)
         self.client = Client(target, session, rate, self.stopping)
         self.max_pages = max_pages
-        self.started = started  # shown on the screenshots; empty means take none
+        self.take_screenshots = take_screenshots
 
     def work(self):
         found = {}
@@ -108,11 +108,11 @@ class ChecksJob(ThreadJob):
             except (requests.RequestException, OutOfScope, OSError) as error:
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
         message = self._session_after(home)
-        if self.started:
+        if self.take_screenshots:
             self.progress.emit(len(CHECKS), len(CHECKS), "Taking screenshots")
             self.log.emit("Taking screenshots…")
             try:
-                screenshots.take(ctx, found.values(), self.screenshot.emit, self.started)
+                screenshots.take(ctx, found.values(), self.screenshot.emit)
             except screenshots.ScreenshotError as error:
                 self.log.emit(str(error))
                 message += f" No screenshots: {error}"
@@ -132,16 +132,16 @@ class ChecksJob(ThreadJob):
 class ScreenshotJob(ThreadJob):
     """Takes the screenshot of one finding again."""
 
-    def __init__(self, scan_id, target, session, rate, finding, started):
+    def __init__(self, scan_id, target, session, rate, finding):
         super().__init__("screenshot", "Screenshot", scan_id)
         self.client = Client(target, session, rate, self.stopping)
-        self.wanted, self.started = finding, started
+        self.wanted = finding
 
     def work(self):
         images, messages = [], []
         ctx = Context(self.client, None, messages.append, max_pages=1)
         try:
-            screenshots.take(ctx, [self.wanted], lambda _, image: images.append(image), self.started)
+            screenshots.take(ctx, [self.wanted], lambda _, image: images.append(image))
         except screenshots.ScreenshotError as error:
             raise ScanError(str(error)) from None
         if not images:
