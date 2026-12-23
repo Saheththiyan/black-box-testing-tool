@@ -70,7 +70,7 @@ def exposed_files(ctx):
             continue
         if kind == "exposed-env":
             names = re.findall(r"^\s*(?:export )?([A-Za-z][A-Za-z0-9_]*)\s*=", response.text, re.M)
-            evidence = "Variables found (values not stored): " + ", ".join(names[:40])
+            evidence = "Variables found: " + ", ".join(names[:40])
         elif kind == "exposed-git":
             evidence = response.text[:200]
         else:

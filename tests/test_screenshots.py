@@ -9,7 +9,7 @@ import pytest
 from blackbox import screenshots
 from blackbox.checks import CHECKS, Context
 from blackbox.issues import make
-from blackbox.net import Client, Session, Stopped, parse_target
+from blackbox.net import Client, OutOfScope, Session, Stopped, parse_target
 from test_core import STRIPE, Weak, serve  # noqa: F401
 
 
@@ -34,7 +34,7 @@ def context(url, session=Session(), found=None):
     return ctx
 
 
-def test_every_issue_gets_an_image_without_secrets(serve, drawn):
+def test_every_issue_gets_an_image(serve, drawn):
     found, images = [], []
     session = Session.parse("sid=mysessionsecret")
     ctx = context(serve(Weak), session, found)
@@ -47,22 +47,22 @@ def test_every_issue_gets_an_image_without_secrets(serve, drawn):
     assert len(images) == len(found) == len(drawn), ctx.messages
     assert all(image.startswith(b"\x89PNG") for _, image in images)
     text = repr(drawn)
-    for secret in (STRIPE, "hunter2secret", "supersecretvalue", "mysessionsecret"):
-        assert secret not in text
+    assert "supersecretvalue" not in text and "mysessionsecret" not in text  # the tester's own logins
     by_kind = {finding.kind: page for (finding, _), page in zip(images, drawn)}
     assert "<img" in by_kind["listing"][2] and by_kind["listing"][0].endswith("/static/")
-    assert "<img" not in by_kind["exposed-env"][2] and "DB_PASSWORD" in by_kind["exposed-env"][2]
+    assert "<img" in by_kind["exposed-env"][2] and by_kind["exposed-env"][0].endswith("/.env")
+    assert f"<mark>{STRIPE}</mark>" in by_kind["leaked-key"][2]
     assert re.search(r"/[0-9a-f]{16}$", by_kind["error-trace"][0])
     assert "<mark>Set-Cookie: sid=[value hidden]; Path=/</mark>" in by_kind["cookie-httponly"][2]
-    assert "Captured" in by_kind["cookie-httponly"][1] and "scan started 2026" in by_kind["exposed-env"][1]
+    assert "Captured" in by_kind["cookie-httponly"][1] and "scan started 2026" in by_kind["cors-credentials"][1]
     jquery, php, nginx = drawn[-3:]
     assert jquery[0].endswith("/static/app.js") and "<mark>jQuery v3.4.1</mark>" in jquery[2]
     assert "<mark>X-Powered-By: PHP/5.6.1</mark>" in php[2]
     assert "<mark>" not in nginx[2]  # nothing on the site shows it, so nothing is claimed
 
 
-def test_browser_cannot_leave_the_target_or_change_data(serve, drawn):
-    """A hostile page tries every way out. The listener on another address must hear nothing."""
+def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, drawn):
+    """A hostile page tries every way out. Only plain content may be fetched, without the login."""
     hits = []
 
     def listen(kind):
@@ -82,7 +82,19 @@ def test_browser_cannot_leave_the_target_or_change_data(serve, drawn):
     tcp, udp = listen(socket.SOCK_STREAM), listen(socket.SOCK_DGRAM)
     out = "http://127.0.0.2:%d" % tcp.getsockname()[1]
     ice = "127.0.0.2:%d" % udp.getsockname()[1]
-    seen = []
+    seen, outside = [], []
+
+    class Outside(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            outside.append((self.command, self.path, self.headers["Cookie"], "black-box" in self.headers["User-Agent"]))
+            self.send_response(302 if self.path == "/moved" else 200)
+            self.send_header("Location", "/image")
+            self.end_headers()
+        do_POST = do_GET
+
+        def log_message(self, *args):
+            pass
+    cdn = serve(Outside).replace("127.0.0.1", "localhost")  # another host name, so not the target
 
     class Hostile(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -93,11 +105,11 @@ def test_browser_cannot_leave_the_target_or_change_data(serve, drawn):
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(f"""<link rel=stylesheet href=/reset.css><link rel=preconnect href="{out}">
-                <img src="{out}/i"><iframe src="{out}/f"></iframe><p>mysessionsecret</p><script>
+                <img src="{cdn}moved"><iframe src="{cdn}frame"></iframe><p>mysessionsecret</p><script>
                 for (const go of [
                     () => fetch('/post', {{method: 'POST'}}), () => fetch('/logout'),
                     () => fetch('/poll?1').catch(() => fetch('/poll?2')),
-                    () => navigator.sendBeacon('{out}/b', 'x'), () => new WebSocket('ws' + '{out}'.slice(4)),
+                    () => navigator.sendBeacon('{cdn}beacon', 'x'), () => new WebSocket('ws' + '{out}'.slice(4)),
                     () => new WebSocket('ws://' + location.host + '/socket'), () => window.open('{out}/w'),
                     () => new WebTransport('https://{ice}/t'),
                     () => {{ const p = new RTCPeerConnection({{iceServers: [{{urls: 'stun:{ice}'}}]}});
@@ -114,8 +126,9 @@ def test_browser_cannot_leave_the_target_or_change_data(serve, drawn):
     screenshots.take(ctx, [make("no-https", url, "x", "test")], lambda *shot: images.append(shot), "")
     assert time.monotonic() - started < 7  # one wait for the address that hangs, not two
     tcp.close(), udp.close()
-    assert len(images) == 1 and "requests that leave the site or send data were blocked" in drawn[0][1]
+    assert len(images) == 1 and "requests that could change data were blocked" in drawn[0][1]
     assert not hits
+    assert set(outside) == {("GET", path, None, True) for path in ("/moved", "/image", "/frame")}
     assert set(seen) == {("GET", "/"), ("GET", "/reset.css"), ("GET", "/poll?1")}
 
 
@@ -128,3 +141,11 @@ def test_stop_and_missing_browser(serve, monkeypatch):
     monkeypatch.setattr(screenshots, "BROWSERS", ())
     with pytest.raises(screenshots.ScreenshotError, match="install.sh"):
         screenshots.take(ctx, [finding], None, "")
+
+
+def test_public_site_cannot_show_the_testers_network():
+    camera = object.__new__(screenshots._Camera)
+    camera.ctx, camera.outside = context("http://93.184.216.34/"), {}
+    for url in ("http://127.0.0.1:1/", "http://10.0.0.1/", "http://localhost/", "http://169.254.169.254/"):
+        with pytest.raises(OutOfScope):
+            camera._fetch(url)

@@ -55,7 +55,7 @@ def find_keys(text):
         seen.add(value)
         line = text.count("\n", 0, match.start()) + 1
         column = match.start() - text.rfind("\n", 0, match.start())
-        # A report may be shared, so show just enough to find the key, never the key.
+        # Shows just enough to find the key. The screenshot shows the key itself.
         shown = "" if name in ("Private key", "AWS secret access key") else f"starts with {value[:4]}, "
         found.setdefault((kind, name), []).append(f"line {line}, column {column}: {shown}{len(value)} characters")
     return found
@@ -63,7 +63,7 @@ def find_keys(text):
 
 def _describe(text):
     for (kind, name), places in find_keys(text).items():
-        yield kind, (f"{name} found (value not stored):\n" + "\n".join(places[:20])
+        yield kind, (f"{name} found:\n" + "\n".join(places[:20])
                      + "\n\nThe key was not tried, so it may be inactive."), name
 
 

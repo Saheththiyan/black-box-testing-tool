@@ -1,24 +1,28 @@
 """Takes one screenshot per finding as evidence, with the address and time on the image.
 
-The browser has no network access of its own: every request a page makes is answered through ctx.client, so the target
-scope, request limit and Stop button apply to it as well.
+The browser has no network access of its own. Requests to the target are answered through ctx.client, so the request
+limit and Stop button apply to them as well. Content from other hosts is fetched for it without the pasted login.
+Reports are for the owner of the site, so secrets the site exposes are shown. The tester's own login is not.
 """
 import base64
+import ipaddress
 import os
 import re
 import shutil
+import socket
 import time
 from contextlib import contextmanager
 from datetime import datetime
 from html import escape
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin
 
 import requests
 
 from .checks.crawl import FILES, RISKY
 from .checks.headers import hide_cookie
+from .checks.leaked_keys import find_keys
 from .issues import COOKIES, HEADERS
-from .net import OutOfScope
+from .net import Client, OutOfScope, parse_target
 
 BROWSERS = ("chromium", "google-chrome")
 SANDBOX = True
@@ -27,11 +31,10 @@ LOCKDOWN = {"args": ["--host-resolver-rules=MAP * ~NOTFOUND", "--webrtc-ip-handl
                      "--force-webrtc-ip-handling-policy"],
             "proxy": {"server": "http://127.0.0.1:9", "bypass": "<-loopback>"}}
 VIEW = {"width": 1280, "height": 800}
-MAX_REQUESTS, MAX_SECONDS, MAX_WAIT = 100, 25, 3  # for one page; the last is for each request
+MAX_REQUESTS, MAX_SECONDS, MAX_WAIT = 300, 25, 3  # for one page; the last is for each request
 
-# Issues that can be seen on the page itself. Files that hold secrets are left out on purpose: .env, phpinfo and
-# leaked keys get an image of the masked evidence instead.
-ON_PAGE = {"error-trace", "exposed-git", "listing", "login-http", "no-https", "robots"}
+# Issues that can be seen on the page itself.
+ON_PAGE = {"error-trace", "exposed-env", "exposed-git", "exposed-status", "listing", "login-http", "no-https", "robots"}
 
 STYLE = """
 * { box-sizing: border-box; } body { margin: 0; width: 1280px; background: #fff; color: #17211e;
@@ -91,6 +94,7 @@ class _Camera:
         self.ctx, self.browser, self.started = ctx, browser, started
         self.paper = browser.new_context(java_script_enabled=False, viewport=VIEW).new_page()
         self.responses = {}  # url: (response, time)
+        self.outside = {}  # host: client without the login
 
     def shoot(self, finding):
         url = finding.url
@@ -104,6 +108,10 @@ class _Camera:
             elif finding.category == COOKIES or finding.kind == "banner" or (
                     finding.category == HEADERS and not finding.kind.startswith("cors")):
                 return self._response(finding, url, lambda line: line in finding.evidence)
+            elif finding.kind in ("leaked-key", "google-key"):
+                image = self._key(finding)
+                if image:
+                    return image
             elif detected := re.match(r"(.+?) (\S+) was detected", finding.evidence):
                 image = self._version(finding, *detected.groups())
                 if image:
@@ -124,14 +132,14 @@ class _Camera:
             nonlocal requested, blocked
             requested += 1
             request = route.request
-            if request.method != "GET" or not self.ctx.client.in_scope(request.url) or _risky(request.url):
+            if request.method != "GET" or _risky(request.url) or self._leaves(request):
                 blocked += 1
                 return route.abort()
             path = request.url.partition("?")[0]
             if requested > MAX_REQUESTS or time.monotonic() > deadline or path in hanging:
                 return route.abort()
             try:
-                found = response if requested == 1 else self.ctx.client.get(request.url, wait=MAX_WAIT)
+                found = response if requested == 1 else self._fetch(request.url)
             except requests.Timeout:
                 hanging.add(path)
                 return route.abort()
@@ -142,9 +150,11 @@ class _Camera:
                 kind = "text/plain; charset=utf-8"  # show it instead of downloading it
             # Pages can echo the login back. Latin-1 maps every byte, so nothing else changes.
             body = self.ctx.client.session.redact(found.content.decode("latin-1")).encode("latin-1")
-            # A redirect that leaves the target is not followed, and the browser cannot be handed one.
-            route.abort() if found.is_redirect else route.fulfill(status=found.status_code, body=body,
-                                                                  headers={"Content-Type": kind})
+            headers = {"Content-Type": kind}
+            if shared := found.headers.get("Access-Control-Allow-Origin"):  # fonts and modules need it
+                headers["Access-Control-Allow-Origin"] = shared
+            # The browser cannot be handed a redirect.
+            route.abort() if found.is_redirect else route.fulfill(status=found.status_code, body=body, headers=headers)
 
         from playwright.sync_api import TimeoutError
         context = self.browser.new_context(viewport=VIEW, service_workers="block", accept_downloads=False)
@@ -161,16 +171,62 @@ class _Camera:
             if not self.ctx.client.in_scope(page.url):
                 return None
             picture = base64.b64encode(page.screenshot(animations="disabled", timeout=10000)).decode()
-            note = f" · {blocked} requests that leave the site or send data were blocked" if blocked else ""
+            note = f" · {blocked} requests that could change data were blocked" if blocked else ""
             return self._draw(page.url, _now() + note, f'<img src="data:image/png;base64,{picture}">')
         finally:
             context.close()
 
-    def _response(self, finding, url, important):
-        """The status line and headers the server sent, with the important lines highlighted."""
+    def _leaves(self, request):
+        """Whether the page itself, rather than a frame inside it, is going to another site."""
+        from playwright.sync_api import Error
+        if not request.is_navigation_request() or self.ctx.client.in_scope(request.url):
+            return False
+        try:
+            return not request.frame.parent_frame
+        except Error:  # a new window, which has no frame yet
+            return True
+
+    def _fetch(self, url):
+        """Get something a page asks for, from the target or from another host as a normal browser would."""
+        for _ in range(5):
+            if self.ctx.client.in_scope(url):
+                response = self.ctx.client.get(url, wait=MAX_WAIT)
+            else:
+                target = parse_target(url)
+                if _is_private(target.host) and not _is_private(self.ctx.target.host):
+                    raise OutOfScope(url)  # a public site has no business in the tester's own network
+                if target.host not in self.outside:
+                    self.outside[target.host] = Client(target, rate=100, stop=self.ctx.client.stop)
+                response = self.outside[target.host].get(url, wait=MAX_WAIT)
+            if not response.is_redirect:
+                break
+            url = urljoin(response.url, response.headers["Location"])
+        return response
+
+    def _live(self, url):
         if url not in self.responses:
             self.responses[url] = self.ctx.client.get(url), _now()
-        response, when = self.responses[url]
+        return self.responses[url]
+
+    def _key(self, finding):
+        """The leaked key where it stands in the file, or None if it is no longer there."""
+        response, when = self._live(finding.url)
+        if "javascript" in response.headers.get("Content-Type", ""):
+            response.encoding = "utf-8"
+        text, shown = response.text, []
+        lines = text.split("\n")
+        for place in find_keys(text).get((finding.kind, finding.param), [])[:20]:
+            numbers = re.match(r"line (\d+), column (\d+):.*?(\d+) characters", place).groups()
+            line, column, length = map(int, numbers)
+            start = sum(len(before) + 1 for before in lines[:line - 1]) + column - 1
+            end = start + length
+            shown.append(f"<h2>Line {line}</h2><pre>{self._safe(text[max(0, start - 60):start])}"
+                         f"<mark>{self._safe(text[start:end])}</mark>{self._safe(text[end:end + 120])}</pre>")
+        return self._draw(response.url, when, self._text(finding) + "".join(shown)) if shown else None
+
+    def _response(self, finding, url, important):
+        """The status line and headers the server sent, with the important lines highlighted."""
+        response, when = self._live(url)
         lines = [hide_cookie(value) if name.lower() == "set-cookie" else f"{name}: {value}"
                  for name, value in response.raw.headers.items()]
         shown = "\n".join(f"<mark>{self._safe(line)}</mark>" if important(line) else self._safe(line)
@@ -188,7 +244,6 @@ class _Camera:
         for url, text in [*self.ctx.scripts, *((page.url, page.text) for page in self.ctx.pages)]:
             if match := clue.search(text):
                 line = text.count("\n", 0, match.start()) + 1
-                # Only the match itself is shown, because the code around it may hold keys.
                 return self._draw(url, f"Found by the scan started {self.started}", self._text(finding)
                                   + f"<h2>Found in this file, line {line}</h2>"
                                   f"<pre><mark>{self._safe(match[0])}</mark></pre>")
@@ -210,6 +265,13 @@ class _Camera:
 
 def _now():
     return datetime.now().astimezone().strftime("Captured %Y-%m-%d %H:%M:%S %Z")
+
+
+def _is_private(host):
+    # shortcut: the name is looked up again to connect, so a DNS server that changes its answer could get past this.
+    # Connect to the address checked here if hostile targets become common.
+    return any(not ipaddress.ip_address(info[4][0].partition("%")[0]).is_global
+               for info in socket.getaddrinfo(host, None))
 
 
 def _risky(url):

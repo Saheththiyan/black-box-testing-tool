@@ -287,7 +287,7 @@ class SettingsPage(Page):
                                  "muted", wrap=True))
         self.box.addWidget(card)
         data = Card("Your data")
-        where = label(f"Scans and screenshots are stored only on this computer, in {DATA_DIR}. "
+        where = label(f"Scans and screenshots, including any secrets a site exposes, are stored only on this computer, in {DATA_DIR}. "
                       "Pasted cookies and login headers are never saved. Version checks send only product names and "
                       "versions to endoflife.date and the NVD. This product uses the NVD API but is not endorsed or "
                       "certified by the NVD.", "muted", wrap=True)

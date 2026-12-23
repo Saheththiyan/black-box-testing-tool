@@ -26,7 +26,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 1. Enter a URL and tick **I am authorised to test this**.
 2. Press **Scan**. The app follows links on the same host and checks each page it finds, 30 by default (change this in **Settings**). It never submits forms, and it skips links that look like they log out or delete something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
-4. Each issue gets a screenshot with its address and the time, taken at the end of the scan. You can view, retake or remove it. **Check screenshots before you share a report**, above all after a logged-in scan, because pages can show personal data.
+4. Each issue gets a screenshot with its address and the time, taken at the end of the scan. You can view, retake or remove it.
 5. Press **Export report** to save the scan, with its screenshots, as HTML (print it from a browser to get a PDF) or JSON.
 6. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Deleting a folder moves its contents up a level and never deletes scans.
 
@@ -43,9 +43,11 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 
 ## Screenshots
 
-Problems you can see on a page, such as an error or a directory listing, get a picture of the page. Headers, cookies and versions get a picture of the server's response with the important line highlighted. Exposed `.env` files, diagnostics pages and leaked keys get a picture of the masked evidence, never of the secrets.
+Problems you can see on a page, such as an error, a directory listing or an exposed `.env` file, get a picture of the page. Headers, cookies and versions get a picture of the server's response with the important line highlighted. Leaked keys are shown where they stand in the file.
 
-The browser can only reach the target, through the same limits as the scan. Content from other sites is blocked, so some pages look plainer than usual. Screenshots need Chromium or Google Chrome, which `install.sh` adds, and do not work when the app runs as root. You can turn them off in **Settings**.
+**Screenshots show real passwords and keys that the site exposes, and logged-in pages can show personal data. Send reports only to the owner of the site, over a secure channel.** Your own pasted login is hidden.
+
+Pages load content from other sites, such as fonts and scripts, as they would for a visitor. Your pasted login is never sent there. Requests that could change data, such as form submissions, are blocked. Screenshots need Chromium or Google Chrome, which `install.sh` adds, and do not work when the app runs as root. You can turn them off in **Settings**.
 
 ## Privacy
 
