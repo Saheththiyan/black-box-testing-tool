@@ -14,8 +14,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install with the real installer
         run: apt-get update && apt-get install -y openssl && ./install.sh --yes
+      - name: Check the command
+        run: test -x "$(command -v ktscan)"
       - name: Test
         run: |
-          PYTHON="${XDG_DATA_HOME:-$HOME/.local/share}/black-box-testing-tool/venv/bin/python"
+          PYTHON="${XDG_DATA_HOME:-$HOME/.local/share}/ktscan/venv/bin/python"
           "$PYTHON" -m pip install -q pytest
           "$PYTHON" -m pytest -q

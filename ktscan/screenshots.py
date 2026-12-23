@@ -31,6 +31,7 @@ LOCKDOWN = {"args": ["--host-resolver-rules=MAP * ~NOTFOUND", "--webrtc-ip-handl
                      "--force-webrtc-ip-handling-policy"],
             "proxy": {"server": "http://127.0.0.1:9", "bypass": "<-loopback>"}}
 VIEW = {"width": 1280, "height": 800}
+MAX_LINES = 15  # of written evidence; a list of 100 CVEs would make an image nobody can read
 MAX_REQUESTS, MAX_SECONDS, MAX_WAIT = 300, 25, 3  # for one page; the last is for each request
 
 # Issues that can be seen on the page itself.
@@ -254,12 +255,15 @@ class _Camera:
         return escape(self.ctx.client.session.redact(text))
 
     def _text(self, finding):
-        return f"<h1>{self._safe(finding.title)}</h1><pre>{self._safe(finding.evidence)}</pre>"
+        lines = finding.evidence.split("\n")
+        if len(lines) > MAX_LINES:
+            lines[MAX_LINES:] = [f"… {len(lines) - MAX_LINES} more lines in the written evidence"]
+        return f"<h1>{self._safe(finding.title)}</h1><pre>{self._safe(chr(10).join(lines))}</pre>"
 
     def _draw(self, url, when, content):
         content = content if content.startswith("<img") else f"<main>{content}</main>"
         self.paper.set_content(f"<!DOCTYPE html><style>{STYLE}</style><div class=bar><div class=url>{self._safe(url)}"
-                               f"</div><div class=time>{escape(when)} · Black Box Testing Tool</div></div>{content}")
+                               f"</div><div class=time>{escape(when)} · KTScan</div></div>{content}")
         return self.paper.locator("body").screenshot()
 
 

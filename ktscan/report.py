@@ -57,10 +57,10 @@ def to_html(scan, findings, technologies, pages, screenshots={}):
     unfinished = ("<p><strong>This scan did not finish, so this report is incomplete.</strong></p>"
                   if scan["status"] in ("stopped", "failed") else "")
     return f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Security report: {escape(scan['url'])}</title>
+<html lang="en"><head><meta charset="utf-8"><title>KTScan security report: {escape(scan['url'])}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <style>{STYLE}</style></head><body>
-<h1>Security report</h1>
+<h1>KTScan security report</h1>
 <p class="muted url">{escape(scan['url'])} · scan started {escape(scan['authorised_at'])}</p>
 {unfinished}<p>{counts}</p>
 <p class="muted">This is an automated scan. It cannot reliably find business-logic or access-control flaws, so a short

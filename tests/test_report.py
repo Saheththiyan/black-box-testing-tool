@@ -1,8 +1,8 @@
 import json
 
-from blackbox.db import Database
-from blackbox.issues import make
-from blackbox.report import to_html, to_json
+from ktscan.db import Database
+from ktscan.issues import make
+from ktscan.report import to_html, to_json
 
 
 def test_reports():

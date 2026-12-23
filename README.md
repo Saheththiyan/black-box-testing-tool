@@ -1,4 +1,4 @@
-# Black Box Testing Tool
+# KTScan
 
 A desktop app for black-box web testing on Kali Linux. Enter a URL, and it lists the issues it finds, from informational to critical, each with evidence, a fix and a CVSS 4.0 score.
 
@@ -11,13 +11,14 @@ A desktop app for black-box web testing on Kali Linux. Enter a URL, and it lists
 ## Install (Kali Linux)
 
 ```bash
-git clone https://github.com/Saheththiyan/black-box-testing-tool.git
-cd black-box-testing-tool
-./install.sh
-./run.sh
+curl -fsSL https://raw.githubusercontent.com/Saheththiyan/ktscan/main/install.sh | bash
 ```
 
-`install.sh` shows what it will install and asks first. To remove the app, run `./install.sh --uninstall`.
+Then type `ktscan` in any terminal, or start KTScan from the applications menu.
+
+The installer shows what it will do and asks first. Run the same command again to update; your scans and settings are kept. To remove the app, run `~/.local/share/ktscan/app/install.sh --uninstall`. Run `install.sh` as your normal user, without `sudo`.
+
+If you used this tool under its old name, Black Box Testing Tool, close it first. The installer moves your scans and settings over.
 
 It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are not supported.
 
@@ -51,7 +52,7 @@ Pages load content from other sites, such as fonts and scripts, as they would fo
 
 ## Privacy
 
-There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans and screenshots are stored only on your computer, in `~/.local/share/black-box-testing-tool`.
+There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans and screenshots are stored only on your computer, in `~/.local/share/ktscan`.
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 
@@ -62,6 +63,7 @@ An automated scan cannot reliably find business-logic or access-control flaws. "
 ## Development
 
 ```bash
+git clone https://github.com/Saheththiyan/ktscan.git && cd ktscan
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
 ```

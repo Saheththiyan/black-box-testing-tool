@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .scoring import score_vector
 
-DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "black-box-testing-tool"
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ktscan"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scans (

@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from blackbox import db, lookup, screenshots
+from ktscan import db, lookup, screenshots
 
 
 @pytest.fixture(autouse=True)

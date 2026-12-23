@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from blackbox.db import Database
+from ktscan.db import Database
 
 
 def test_old_database_is_upgraded(tmp_path):

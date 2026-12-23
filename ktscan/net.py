@@ -13,7 +13,7 @@ import urllib3
 # Certificate problems are reported by the TLS check; the other checks must still be able to run.
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) black-box-testing-tool"
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) ktscan"
 MAX_BODY = 2 * 1024 * 1024
 HOST_RE = re.compile(r"(?!-)[a-z0-9_-]{1,63}(?<!-)(\.(?!-)[a-z0-9_-]{1,63}(?<!-))*\.?")
 

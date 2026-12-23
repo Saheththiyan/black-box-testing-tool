@@ -18,12 +18,12 @@ class Window(QMainWindow):
     def __init__(self, db, settings=None):
         super().__init__()
         self.db = db
-        self.settings = settings or QSettings("black-box-testing-tool", "black-box-testing-tool")
+        self.settings = settings or QSettings("ktscan", "ktscan")
         self.runner = Runner()
         self.scan_id = None
         self.session_test = None
         self.retake = None
-        self.setWindowTitle("Black Box Testing Tool")
+        self.setWindowTitle("KTScan")
         self.resize(1320, 840)
         self.setMinimumSize(980, 620)
 
@@ -79,7 +79,7 @@ class Window(QMainWindow):
         box = QVBoxLayout(side)
         box.setContentsMargins(12, 18, 12, 14)
         box.setSpacing(4)
-        box.addWidget(label("Black Box Testing", "brand"))
+        box.addWidget(label("KTScan", "brand"))
         self.nav, group = {}, QButtonGroup(self)
         for name in self.pages:
             item = self.nav[name] = button(name.capitalize(), lambda n=name: self.go(n), "nav")

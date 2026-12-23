@@ -2,9 +2,9 @@ import http.server
 
 import pytest
 
-from blackbox.checks import CHECKS, Context, each_page
-from blackbox.checks.content import page_content
-from blackbox.net import Client, parse_target
+from ktscan.checks import CHECKS, Context, each_page
+from ktscan.checks.content import page_content
+from ktscan.net import Client, parse_target
 from test_core import serve  # noqa: F401
 
 

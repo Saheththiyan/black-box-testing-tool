@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from blackbox.checks.leaked_keys import find_keys
+from ktscan.checks.leaked_keys import find_keys
 
 BODY = "9aB3cD5eF7gH1jK2mN4pQ6rS8tU0vW3xY5zA7bC9dE1f"
 

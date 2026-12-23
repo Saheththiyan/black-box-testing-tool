@@ -5,11 +5,11 @@ import threading
 
 import pytest
 
-from blackbox.checks import CHECKS, Context
-from blackbox.db import Database
-from blackbox.issues import RULES, make
-from blackbox.net import Client, OutOfScope, Session, parse_target
-from blackbox.scoring import score_vector
+from ktscan.checks import CHECKS, Context
+from ktscan.db import Database
+from ktscan.issues import RULES, make
+from ktscan.net import Client, OutOfScope, Session, parse_target
+from ktscan.scoring import score_vector
 
 
 # Joined at run time so that secret scanners do not mistake this file for a real leak.

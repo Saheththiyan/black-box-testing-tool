@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from blackbox.lookup import Lookup, _summary, clean_version, full_cpe
+from ktscan.lookup import Lookup, _summary, clean_version, full_cpe
 
 PRODUCTS = [{"name": "nginx", "identifiers": [{"type": "cpe", "id": "cpe:2.3:a:f5:nginx"}], "releases": [
     {"name": "1.30", "isEol": False, "latest": {"name": "1.30.4"}},
@@ -58,7 +58,7 @@ def test_assess_and_cache(monkeypatch):
     def get(url, **kwargs):
         calls.append((url, json.dumps(kwargs)))
         return Reply({"result": PRODUCTS} if "endoflife" in url else CVES)
-    monkeypatch.setattr("blackbox.lookup.requests.get", get)
+    monkeypatch.setattr("ktscan.lookup.requests.get", get)
     found = {f.kind: f for f in Lookup().assess("Nginx", "1.18.0", "", "https://private.example/", "t")}
     assert found["eol"].severity == "Medium" and "2021-04-20" in found["eol"].evidence
     known = found["known-cves"]

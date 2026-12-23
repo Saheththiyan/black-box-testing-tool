@@ -2,18 +2,18 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Black Box Testing Tool: a PySide6 desktop app (Kali/Ubuntu/Debian only) that crawls one web target and reports issues with evidence, fix, CWE and a CVSS 4.0 score.
+KTScan: a PySide6 desktop app (Kali/Ubuntu/Debian only) that crawls one web target and reports issues with evidence, fix, CWE and a CVSS 4.0 score.
 
 ## Commands
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m blackbox                                   # run the app from source
+.venv/bin/python -m ktscan                                     # run the app from source
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest           # all tests
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/test_core.py::test_name   # one test
 ```
 
-`./install.sh` builds a venv in `~/.local/share/black-box-testing-tool/venv` (asks first; `--yes` skips the prompt, `--uninstall` removes it); `./run.sh` runs that venv. CI (`.github/workflows/`) runs the real installer then pytest in a `kalilinux/kali-rolling` container. Dependencies in `requirements.txt` are pinned exactly.
+`./install.sh` builds a venv in `~/.local/share/ktscan/venv` (asks first; `--yes` skips the prompt, `--uninstall` removes it) and links `/usr/local/bin/ktscan` to `run.sh`, which runs that venv. Users install with `curl … | bash`: the script then has no repository around it, so it downloads the tip of `main` into `~/.local/share/ktscan/app`. **Every push to `main` is what users get.** It also carries over data from the app's old name, `black-box-testing-tool`. CI (`.github/workflows/`) runs the real installer then pytest in a `kalilinux/kali-rolling` container. Dependencies in `requirements.txt` are pinned exactly.
 
 ## Architecture
 

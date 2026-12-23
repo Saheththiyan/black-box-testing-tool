@@ -4,8 +4,8 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
-from blackbox.db import Database
-from blackbox.ui.window import Window
+from ktscan.db import Database
+from ktscan.ui.window import Window
 from test_core import Strict, Weak, serve  # noqa: F401
 
 

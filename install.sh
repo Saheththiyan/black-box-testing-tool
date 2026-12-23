@@ -1,22 +1,31 @@
 #!/usr/bin/env bash
-# Installs or removes Black Box Testing Tool for the current user. Safe to run again.
+# Installs, updates or removes KTScan for the current user. Safe to run again.
+# Works from a copy of the repository, or on its own: curl -fsSL <address of this file> | bash
 set -euo pipefail
 
-APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/black-box-testing-tool"
-ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/black-box-testing-tool.desktop"
+SOURCE_URL="https://github.com/Saheththiyan/ktscan/archive/refs/heads/main.tar.gz"
+SHARE="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+DATA_DIR="$SHARE/ktscan"
+ENTRY="$SHARE/applications/ktscan.desktop"
+COMMAND=/usr/local/bin/ktscan
+OLD=black-box-testing-tool  # the name before KTScan
 LIBRARIES=(python3-venv libglib2.0-0 libfontconfig1 libwayland-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libdbus-1-3 fonts-dejavu-core)
+SUDO=sudo; [[ $EUID -eq 0 ]] && SUDO=""
 
 ask() {
     [[ "${ASSUME_YES:-}" == 1 ]] && return 0
-    read -r -p "$1 [y/N] " reply
+    local reply=""
+    # From the terminal, because standard input is this script when it is piped into bash.
+    read -r -p "$1 [y/N] " reply </dev/tty || return 1
     [[ "$reply" == [yY]* ]]
 }
 
 uninstall() {
-    ask "Remove Black Box Testing Tool's Python environment and menu entry?" || exit 0
-    rm -rf -- "$DATA_DIR/venv"
+    ask "Remove KTScan's program files, command and menu entry?" || exit 0
+    rm -rf -- "$DATA_DIR/venv" "$DATA_DIR/app"
     rm -f -- "$ENTRY"
+    [[ -L "$COMMAND" ]] && $SUDO rm -f -- "$COMMAND"
     echo "Removed. System packages were left installed."
     # Never covered by --yes: deleting scan results cannot be undone.
     if [[ -e "$DATA_DIR/scans.sqlite3" ]]; then
@@ -25,43 +34,79 @@ uninstall() {
     fi
 }
 
-ACTION=install
-for argument in "$@"; do
-    case "$argument" in
-        --yes) ASSUME_YES=1 ;;
-        --uninstall) ACTION=uninstall ;;
-        *) echo "Usage: ./install.sh [--yes] [--uninstall]"; exit 2 ;;
-    esac
-done
-[[ "$ACTION" == uninstall ]] && { uninstall; exit 0; }
+carry_over() {
+    if [[ -d "$SHARE/$OLD" && ! -e "$DATA_DIR" ]]; then
+        if pgrep -u "$EUID" -f -- "-m blackbox" >/dev/null; then
+            echo "Close Black Box Testing Tool first, then run this again."
+            exit 1
+        fi
+        mv -- "$SHARE/$OLD" "$DATA_DIR"
+        rm -rf -- "$DATA_DIR/venv"  # it only works in the folder it was made in
+        echo "Your saved scans moved to $DATA_DIR."
+    fi
+    if [[ -f "$CONFIG/$OLD/$OLD.conf" && ! -e "$CONFIG/ktscan" ]]; then
+        mv -- "$CONFIG/$OLD" "$CONFIG/ktscan"
+        mv -- "$CONFIG/ktscan/$OLD.conf" "$CONFIG/ktscan/ktscan.conf"
+    fi
+    rm -f -- "$SHARE/applications/$OLD.desktop"
+}
 
-command -v apt-get >/dev/null || { echo "This installer needs Kali Linux, or another system with apt."; exit 1; }
-SUDO=sudo; [[ $EUID -eq 0 ]] && SUDO=""
+download() {
+    rm -rf -- "$APP_DIR.new"
+    mkdir -p "$APP_DIR.new"
+    curl -fsSL "$SOURCE_URL" | tar -xz --strip-components=1 -C "$APP_DIR.new"
+    rm -rf -- "$APP_DIR"
+    mv -- "$APP_DIR.new" "$APP_DIR"
+}
 
-echo "This will:"
-echo "  1. install with apt: ${LIBRARIES[*]}"
-echo "     and Chromium, which takes the screenshots, unless you have it or Google Chrome"
-echo "  2. create a Python environment in $DATA_DIR/venv"
-echo "  3. add Black Box Testing Tool to your applications menu"
-ask "Continue?" || exit 0
+main() {
+    local action=install argument here=""
+    for argument in "$@"; do
+        case "$argument" in
+            --yes) ASSUME_YES=1 ;;
+            --uninstall) action=uninstall ;;
+            *) echo "Usage: install.sh [--yes] [--uninstall]"; exit 2 ;;
+        esac
+    done
+    [[ "$action" == uninstall ]] && { uninstall; exit 0; }
 
-$SUDO apt-get update
-$SUDO apt-get install -y "${LIBRARIES[@]}"
-# Ubuntu names the package differently. The app works without a browser, so failing here must not stop the install.
-if ! command -v chromium >/dev/null && ! command -v google-chrome >/dev/null; then
-    $SUDO apt-get install -y chromium || $SUDO apt-get install -y chromium-browser \
-        || echo "Chromium could not be installed, so scans will have no screenshots."
-fi
+    command -v apt-get >/dev/null || { echo "This installer needs Kali Linux, or another system with apt."; exit 1; }
+    if [[ -e "$COMMAND" && "$(readlink "$COMMAND")" != */run.sh ]]; then
+        echo "$COMMAND already exists and is not from this installer. Remove or rename it first."
+        exit 1
+    fi
+    [[ -n "${BASH_SOURCE[0]:-}" ]] && here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+    APP_DIR="$DATA_DIR/app"
+    [[ -n "$here" && -f "$here/ktscan/__main__.py" ]] && APP_DIR="$here"
 
-mkdir -p -m 700 "$DATA_DIR"
-python3 -m venv "$DATA_DIR/venv"
-"$DATA_DIR/venv/bin/pip" install --quiet --upgrade -r "$APP_DIR/requirements.txt"
+    echo "This will:"
+    echo "  1. install with apt: ${LIBRARIES[*]}"
+    echo "     and Chromium, which takes the screenshots, unless you have it or Google Chrome"
+    echo "  2. put KTScan and its Python environment in $DATA_DIR"
+    echo "  3. add the ktscan command and an applications menu entry"
+    ask "Continue?" || exit 0
 
-mkdir -p "$(dirname "$ENTRY")"
-cat > "$ENTRY" <<ENTRY_END
+    $SUDO apt-get update
+    $SUDO apt-get install -y "${LIBRARIES[@]}"
+    # Ubuntu names the package differently. The app works without a browser, so failing here must not stop the install.
+    if ! command -v chromium >/dev/null && ! command -v google-chrome >/dev/null; then
+        $SUDO apt-get install -y chromium || $SUDO apt-get install -y chromium-browser \
+            || echo "Chromium could not be installed, so scans will have no screenshots."
+    fi
+
+    carry_over
+    mkdir -p -m 700 "$DATA_DIR"
+    # A copy that this script downloaded earlier is updated only when the script itself is downloaded again.
+    [[ -z "$here" || "$APP_DIR" != "$here" ]] && download
+    python3 -m venv "$DATA_DIR/venv"
+    "$DATA_DIR/venv/bin/pip" install --quiet --upgrade -r "$APP_DIR/requirements.txt"
+    $SUDO ln -sfn -- "$APP_DIR/run.sh" "$COMMAND"
+
+    mkdir -p "$(dirname "$ENTRY")"
+    cat > "$ENTRY" <<ENTRY_END
 [Desktop Entry]
 Type=Application
-Name=Black Box Testing Tool
+Name=KTScan
 Comment=Black-box web testing
 Exec="$APP_DIR/run.sh"
 Icon=security-high
@@ -69,5 +114,10 @@ Terminal=false
 Categories=Security;Network;
 ENTRY_END
 
-echo
-echo "Done. Start it with ./run.sh or from the applications menu."
+    echo
+    echo "Done. Type ktscan in a terminal, or start KTScan from the applications menu."
+}
+
+# Bash reads all of the script before this line runs, so a download that breaks off does nothing.
+main "$@"
+exit

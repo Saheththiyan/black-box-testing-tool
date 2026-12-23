@@ -6,10 +6,10 @@ import time
 
 import pytest
 
-from blackbox import screenshots
-from blackbox.checks import CHECKS, Context
-from blackbox.issues import make
-from blackbox.net import Client, OutOfScope, Session, Stopped, parse_target
+from ktscan import screenshots
+from ktscan.checks import CHECKS, Context
+from ktscan.issues import make
+from ktscan.net import Client, OutOfScope, Session, Stopped, parse_target
 from test_core import STRIPE, Weak, serve  # noqa: F401
 
 
@@ -41,7 +41,7 @@ def test_every_issue_gets_an_image(serve, drawn):
     for _, check in CHECKS:
         check(ctx)
     found.append(make("outdated", ctx.target.url, "jQuery 3.4.1 was detected. The latest is 3.7.1.", "test"))
-    found.append(make("eol", ctx.target.url, "PHP 5.6.1 was detected.", "test"))
+    found.append(make("eol", ctx.target.url, "PHP 5.6.1 was detected.\n" + "CVE\n" * 100, "test"))
     found.append(make("eol", ctx.target.url, "Nginx 9.9.9 was detected.", "test"))
     screenshots.take(ctx, found, lambda finding, image: images.append((finding, image)), "2026-01-01 10:00:00")
     assert len(images) == len(found) == len(drawn), ctx.messages
@@ -57,7 +57,7 @@ def test_every_issue_gets_an_image(serve, drawn):
     assert "Captured" in by_kind["cookie-httponly"][1] and "scan started 2026" in by_kind["cors-credentials"][1]
     jquery, php, nginx = drawn[-3:]
     assert jquery[0].endswith("/static/app.js") and "<mark>jQuery v3.4.1</mark>" in jquery[2]
-    assert "<mark>X-Powered-By: PHP/5.6.1</mark>" in php[2]
+    assert "<mark>X-Powered-By: PHP/5.6.1</mark>" in php[2] and php[2].count("CVE") == 14
     assert "<mark>" not in nginx[2]  # nothing on the site shows it, so nothing is claimed
 
 
@@ -86,7 +86,7 @@ def test_browser_loads_outside_content_but_cannot_go_around_the_app(serve, drawn
 
     class Outside(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            outside.append((self.command, self.path, self.headers["Cookie"], "black-box" in self.headers["User-Agent"]))
+            outside.append((self.command, self.path, self.headers["Cookie"], "ktscan" in self.headers["User-Agent"]))
             self.send_response(302 if self.path == "/moved" else 200)
             self.send_header("Location", "/image")
             self.end_headers()
