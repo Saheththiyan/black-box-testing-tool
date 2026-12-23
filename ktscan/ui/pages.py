@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLay
                                QProgressBar, QSpinBox, QStyle, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
                                QVBoxLayout)
 
-from ..db import DATA_DIR, STATUS
+from ..db import ACCESS, DATA_DIR, STATUS
 from ..scoring import SEVERITIES, severity_for
 from .widgets import Badge, Card, Page, button, label, row, text_box
 
@@ -77,12 +77,14 @@ class OverviewPage(Page):
         self.tech_note.setVisible(not technologies)
         if self.page_list.count() != len(pages) or scan and scan["id"] != self.shown_scan:
             self.page_list.clear()
-            for url in pages:
-                item = QListWidgetItem(url)
-                item.setToolTip(url)
+            for page in pages:
+                item = QListWidgetItem(("🔒 " if page["access"] == "login" else "") + page["url"])
+                item.setToolTip("\n".join(filter(None, (page["url"], ACCESS.get(page["access"])))))
                 self.page_list.addItem(item)
         self.shown_scan = scan["id"] if scan else None
-        self.page_note.setText(f"{len(pages)} found" if pages else "Pages found on the site appear here.")
+        private = sum(page["access"] == "login" for page in pages)
+        note = f"{len(pages)} found" + (f", {private} of them only with the login (🔒)" if private else "")
+        self.page_note.setText(note if pages else "Pages found on the site appear here.")
 
     def set_status(self, text, name="muted"):
         self.status.setText(text)
@@ -270,7 +272,7 @@ class SettingsPage(Page):
         self.rate = QSpinBox(minimum=1, maximum=100, value=int(settings.value("rate", 10)), suffix=" per second")
         form.addRow("Theme", self.theme)
         form.addRow("Request limit", self.rate)
-        self.pages = QSpinBox(minimum=1, maximum=100, value=int(settings.value("pages", 30)))
+        self.pages = QSpinBox(minimum=1, maximum=500, value=int(settings.value("pages", 100)))
         form.addRow("Pages per scan", self.pages)
         self.screenshots = QCheckBox("Take a screenshot of each issue as evidence")
         self.screenshots.setChecked(settings.value("screenshots", True, type=bool))

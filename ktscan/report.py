@@ -4,6 +4,7 @@ import re
 from base64 import b64encode
 from html import escape
 
+from .db import ACCESS
 from .scoring import SEVERITIES, severity_for, version_of
 from .ui.theme import SEVERITY
 
@@ -28,7 +29,7 @@ def to_json(scan, findings, technologies, pages, screenshots={}):
     return json.dumps({
         "target": scan["url"], "started": scan["authorised_at"], "status": scan["status"],
         "technologies": [{k: t[k] for k in t.keys() if k not in skip} for t in technologies],
-        "pages": pages,
+        "pages": [dict(page) for page in pages],
         "issues": [{k: f[k] for k in f.keys() if k not in skip}
                    | ({"screenshot": b64encode(screenshots[f["id"]]).decode()} if f["id"] in screenshots else {})
                    for f in findings],
@@ -70,6 +71,16 @@ def _issue(f, image):
             f"<p><strong>How to fix:</strong> {escape(f['fix'])}</p>{vector}</section>")
 
 
+def _pages(pages):
+    """One list, or in a logged-in scan one for each way a page was reached."""
+    groups = {}
+    for page in pages:
+        groups.setdefault(ACCESS.get(page["access"], "Pages"), []).append(page["url"])
+    return "".join(f"<details open><summary>{name}: {len(urls)}</summary><ul class=url>"
+                   + "".join(f"<li>{escape(url)}</li>" for url in urls) + "</ul></details>"
+                   for name, urls in sorted(groups.items()))
+
+
 def to_html(scan, findings, technologies, pages, screenshots={}):
     """Everything from the scanned site is escaped, and its URLs are shown as text rather than links."""
     counts = " ".join(_badge(s, f"{s} {sum(f['severity'] == s for f in findings)}") for s in SEVERITIES)
@@ -86,8 +97,7 @@ def to_html(scan, findings, technologies, pages, screenshots={}):
 <p class="muted">This is an automated scan. It cannot reliably find business-logic or access-control flaws, so a short
 list does not mean the site is secure. Items marked Unconfirmed need checking by hand.</p>
 <h2>Technologies</h2>{f'<ul>{tech}</ul>' if tech else '<p>None identified.</p>'}
-<h2>Pages checked</h2><details open><summary>{len(pages)} pages</summary><ul class="url">{''.join(
-    f"<li>{escape(url)}</li>" for url in pages)}</ul></details>
+<h2>Pages checked</h2>{_pages(pages)}
 <h2>Issues</h2>{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}
 </body></html>
 """

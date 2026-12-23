@@ -14,7 +14,7 @@ class Job(QObject):
     log = Signal(str)
     finding = Signal(object)
     technology = Signal(str, str, str, str)  # name, version, cpe, source
-    page = Signal(str)
+    page = Signal(str, str)  # address, and how it looks without the login (see _Crawl._access)
     screenshot = Signal(object, object)  # finding and PNG bytes
     progress = Signal(int, int, str)
     finished = Signal(str, str)  # status (done, failed, stopped) and a message for the user
@@ -107,7 +107,7 @@ class ChecksJob(ThreadJob):
                 check(ctx)
             except (requests.RequestException, OutOfScope, OSError) as error:
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
-        message = self._session_after(home)
+        message = self._session_after(ctx, home)
         if self.take_screenshots:
             self.progress.emit(len(CHECKS), len(CHECKS), "Taking screenshots")
             self.log.emit("Taking screenshots…")
@@ -121,8 +121,11 @@ class ChecksJob(ThreadJob):
         self.progress.emit(len(CHECKS), len(CHECKS), "Finished")
         return message
 
-    def _session_after(self, home):
+    def _session_after(self, ctx, home):
         if self.client.session:
+            if not {"login", "changes"} & set(ctx.access):
+                return ("Finished, but no page was different with the login. It may have expired, so check it with "
+                        "Test session.")
             after = self.client.get(self.client.target.url)
             if (after.status_code, after.url) != (home.status_code, home.url):
                 return "Finished, but the login session seems to have ended during the scan. Results may be incomplete."

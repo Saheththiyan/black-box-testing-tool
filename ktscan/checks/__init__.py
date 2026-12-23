@@ -7,9 +7,10 @@ from bs4 import BeautifulSoup
 
 from ..issues import make
 from ..lookup import Lookup
-from ..net import MAX_BODY, Stopped
+from ..net import MAX_BODY, OutOfScope, Stopped
 
 MAX_SCRIPTS = 60
+MAX_LISTED = 50  # addresses kept for each reason they were not checked
 
 
 class Context:
@@ -17,7 +18,7 @@ class Context:
     source = "Python checks"
 
     def __init__(self, client, on_finding, on_log, on_technology=lambda *args: None, lookup=None,
-                 on_page=lambda url: None, max_pages=30):
+                 on_page=lambda url, access: None, max_pages=30):
         self.client = client
         self.target = client.target
         self.log = on_log
@@ -26,6 +27,10 @@ class Context:
         self.on_page, self.max_pages = on_page, max_pages
         self.lookup = lookup or Lookup(log=on_log)
         self.technologies = []  # (name, version, cpe)
+        self.skipped = {}  # reason: {"count": how many addresses, "urls": the first of them}
+        self.forms = set()
+        self.access = []  # for each page, how it looks without the login (see _Crawl._access)
+        self._scripts = {}
 
     @cached_property
     def home(self):
@@ -34,6 +39,13 @@ class Context:
     @cached_property
     def pages(self):
         return crawl.crawl(self, self.max_pages)
+
+    def skip(self, reason, url):
+        """Remember an address that was not checked, for the coverage section of the report."""
+        entry = self.skipped.setdefault(reason, {"count": 0, "urls": []})
+        entry["count"] += 1
+        if len(entry["urls"]) < MAX_LISTED:
+            entry["urls"].append(self.client.session.redact(url))
 
     def check_stop(self):
         if self.client.stop.is_set():
@@ -53,19 +65,23 @@ class Context:
             self.log(f"{len(every) - len(urls)} script(s) on other hosts were not read.")
         if len(urls) > MAX_SCRIPTS:
             self.log(f"Only the first {MAX_SCRIPTS} of {len(urls)} scripts were read.")
-        found = []
-        for url in urls[:MAX_SCRIPTS]:
+        return [(url, text) for url in urls[:MAX_SCRIPTS] if (text := self.read_script(url)) is not None]
+
+    def read_script(self, url):
+        """The text of a script, or None. Each is requested once, and only the first MAX_SCRIPTS of them."""
+        if url not in self._scripts and len(self._scripts) < MAX_SCRIPTS:
+            self._scripts[url] = None
             try:
                 response = self.client.get(url)
-            except requests.RequestException:
+            except (requests.RequestException, OutOfScope):
                 self.log(f"Could not read {self.client.session.redact(url)}")
-                continue
+                return None
             if len(response.content) >= MAX_BODY:
                 self.log(f"Only the first {MAX_BODY // 1024 // 1024} MB of {self.client.session.redact(url)} was read.")
             if response.status_code == 200:
                 response.encoding = "utf-8"  # what browsers assume in practice; guessing is slow on large files
-                found.append((url, response.text))
-        return found
+                self._scripts[url] = response.text
+        return self._scripts.get(url)
 
     def report(self, kind, url, evidence, **overrides):
         # Responses can echo the session back, so hide it before anything is stored.

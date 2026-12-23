@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 from ktscan.db import Database
 from ktscan.ui.window import Window
 from test_core import Strict, Weak, serve  # noqa: F401
+from test_crawl import Members
 
 
 @pytest.fixture
@@ -168,6 +169,19 @@ def test_session(window, serve):
     window.test_button.click()
     wait_for(window.test_button.isEnabled)
     assert "No difference" in window.login_note.text()
+    window.scan_button.click()
+    wait_for(lambda: not window.runner.current)
+    assert "no page was different with the login" in window.overview.status.text()
+
+
+def test_logged_in_pages_are_marked(window, serve, tmp_path):
+    window.login_toggle.setChecked(True)
+    window.cookie.setText("sid=valid-session")
+    scan(window, serve(Members))
+    wait_for(lambda: "1 of them only with the login" in window.overview.page_note.text())
+    assert window.overview.status.text() == "Finished."
+    window.export_report(tmp_path / "r.html")
+    assert "Only with the login: 1" in (tmp_path / "r.html").read_text()
 
 
 def test_export(window, serve, tmp_path):

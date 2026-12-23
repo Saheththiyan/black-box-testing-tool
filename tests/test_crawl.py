@@ -4,7 +4,8 @@ import pytest
 
 from ktscan.checks import CHECKS, Context, each_page
 from ktscan.checks.content import page_content
-from ktscan.net import Client, parse_target
+from ktscan.checks.crawl import LIMIT, NEEDS_LOGIN, REPEATS, RISK
+from ktscan.net import Client, Session, parse_target
 from test_core import serve  # noqa: F401
 
 
@@ -16,7 +17,12 @@ class Site(http.server.BaseHTTPRequestHandler):
                 <a href="/file.pdf">PDF</a> <a href="http://elsewhere.example/">Out</a> <a href="/broken">x</a>
                 <a href="mailto:a@b.c">Mail</a> <a href="http://[bad">x</a> <a href="/old">Old</a>""",
         "/about": "<form action='/login'><input type=password></form><a href='/'>Home</a>",
-        "/blog/": "".join(f"<a href='/calendar?day={n}'>d</a>" for n in range(20)),
+        "/blog/": "".join(f"<a href='/calendar?day={n}'>d</a>" for n in range(20))
+                  + "".join(f"<a href='/index?show={n}'>d</a>" for n in range(6))
+                  + "<a href='/deleteUser?id=1'>x</a><script src='/app.js'></script>"
+                  + "<script>go('/transfer'); go('/from-inline')</script>",
+        "/from-inline": "Only a script mentions this one", "/view.jsp": "Read from a script file",
+        "/shell": "calendar",
         "/catalogout": "Not a logout link", "/hidden": "Only in the sitemap",
         "/sitemap.xml": "<loc>http://{host}/hidden</loc><loc>http://{host}/catalogout</loc><loc>http://x.example/</loc>",
     }
@@ -29,8 +35,13 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", "/about")
             return self.end_headers()
         body = "calendar" if path == "/calendar" else self.PAGES.get(path)
-        self.send_response(200 if body else 404)
-        self.send_header("Content-Type", "text/html")
+        if path == "/index":  # every value shows a different page
+            letter = "abcdef"[int(self.path[-1])]
+            body = " ".join(letter * n for n in range(3, 9))
+        if path == "/app.js":
+            body = """get("/view.jsp?a=1"); x="//cdn.example/a"; y='/api/users/' + id; z="/shell"; add("/addToCart")"""
+        self.send_response(403 if path == "/api/users/" else 200 if body else 404)
+        self.send_header("Content-Type", "text/javascript" if path == "/app.js" else "text/html")
         self.end_headers()
         self.wfile.write((body or "missing").replace("{host}", self.headers["Host"]).encode())
 
@@ -46,12 +57,20 @@ def context(url, max_pages, found=None, log=None):
 def test_crawl_stays_safe_and_in_scope(serve):
     Site.seen.clear()
     url, log = serve(Site), []
-    paths = [page.url.removeprefix(url) for page in context(url, 50, log=log).pages]
+    ctx = context(url, 50, log=log)
+    paths = [page.url.removeprefix(url) for page in ctx.pages]
     assert sorted(paths) == sorted(["", "about", "blog/", "hidden", "catalogout"]
-                                   + [f"calendar?day={n}" for n in range(3)])
-    assert not [p for p in Site.seen if "logout" in p and "cata" not in p or "delete" in p or p in ("/end", "/file.pdf")]
+                                   + [f"calendar?day={n}" for n in range(4)]
+                                   + [f"index?show={n}" for n in range(6)] + ["from-inline", "view.jsp?a=1"])
+    assert paths.index("index?show=0") < paths.index("calendar?day=1") < paths.index("from-inline")
+    assert not [p for p in Site.seen if "logout" in p and "cata" not in p or "delete" in p
+                or p in ("/end", "/file.pdf", "/transfer", "/addToCart")]
     assert Site.seen.count("/about") <= 2  # once directly, once through the /old redirect
-    assert "Skipped 3 links that could log out or change data." in log
+    assert Site.seen.count("/app.js") == 1 and ctx.scripts and Site.seen.count("/app.js") == 1
+    assert "Skipped 6 links that could log out or change data." in log
+    skipped = {reason: entry["count"] for reason, entry in ctx.skipped.items()}
+    assert skipped == {RISK: 6, REPEATS: 16, NEEDS_LOGIN: 2}
+    assert ctx.forms == {url + "login"}
 
 
 def test_problem_on_some_pages_lists_them():
@@ -65,6 +84,8 @@ def test_problem_on_some_pages_lists_them():
 def test_page_limit(serve):
     url, log = serve(Site), []
     assert len(context(url, 3, log=log).pages) == 3 and any("limit of 3" in line for line in log)
+    ctx = context(url, 3)
+    assert ctx.pages and ctx.skipped[LIMIT]["count"] > 3
     Site.seen.clear()
     assert len(context(url, 1).pages) == 1 and Site.seen == ["/"]
 
@@ -75,7 +96,7 @@ def test_repeats_become_one_issue(serve):
     for _, check in CHECKS:
         check(ctx)
     csp, = [f for f in found if f.kind == "csp-missing"]
-    assert "Seen on all 8 pages" in csp.evidence
+    assert "Seen on all 17 pages" in csp.evidence
     login, = [f for f in found if f.kind == "login-http"]
     assert login.url.endswith("/about")
 
@@ -95,3 +116,35 @@ class Page:
 ])
 def test_page_content(url, text, kinds):
     assert [kind for kind, _, _ in page_content(Page(url, text))] == kinds
+
+
+class Members(http.server.BaseHTTPRequestHandler):
+    """/account sends visitors to the login page, /news greets members by name, and /about is the same for all."""
+    def do_GET(self):
+        member = self.headers.get("Cookie") == "sid=valid-session"
+        if self.path == "/account" and not member:
+            self.send_response(302)
+            self.send_header("Location", "/login")
+            return self.end_headers()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write({"/": "<a href='/account'>1</a><a href='/news'>2</a><a href='/about'>3</a>",
+                          "/news": "Welcome back member" if member else "Welcome", "/account": "Your balance",
+                          "/login": "<input type=password>"}.get(self.path, "About us").encode())
+
+    def log_message(self, *args):
+        pass
+
+
+def test_pages_show_how_they_were_reached(serve):
+    url = serve(Members)
+    for cookie, expected in (("sid=valid-session", {"": "public", "account": "login", "news": "changes",
+                                                    "about": "public"}),
+                             ("", dict.fromkeys(["", "login", "news", "about"], ""))):
+        reached = {}
+        ctx = context(url, 9)
+        ctx.client.session = Session.parse(cookie)
+        ctx.on_page = lambda page, access: reached.update({page.removeprefix(url): access})
+        assert ctx.pages and reached == expected
+    assert ctx.skipped[NEEDS_LOGIN]["urls"] == [url + "account"]

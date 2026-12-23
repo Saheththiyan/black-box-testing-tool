@@ -13,7 +13,7 @@ def test_reports():
     nasty = "<script>alert(1)</script>"
     db.add_finding(scan_id, make("exposed-git", f"https://a.example/{nasty}", nasty, "test", param=nasty))
     db.add_technology(scan_id, nasty, "1.0", "", "test")
-    data = db.scan(scan_id), db.findings(scan_id), db.technologies(scan_id), [nasty]
+    data = db.scan(scan_id), db.findings(scan_id), db.technologies(scan_id), [{"url": nasty, "access": ""}]
     page = to_html(*data)
     assert "<script" not in page and page.count("&lt;script&gt;") == 5 and "High 8.7" in page
     parsed = json.loads(to_json(*data))

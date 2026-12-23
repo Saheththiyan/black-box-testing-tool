@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS findings (
 CREATE TABLE IF NOT EXISTS screenshots (
     finding_id INTEGER PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE, image BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS pages (
-    scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE, url TEXT, UNIQUE (scan_id, url));
+    scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE, url TEXT, access TEXT NOT NULL DEFAULT '',
+    UNIQUE (scan_id, url));
 CREATE TABLE IF NOT EXISTS technologies (
     scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
     name TEXT, version TEXT, cpe TEXT, source TEXT, UNIQUE (scan_id, name, version));
@@ -33,6 +34,10 @@ SCAN_COLUMNS = {
     "status": "TEXT NOT NULL DEFAULT ''",
     "folder_id": "INTEGER REFERENCES folders(id)",
 }
+PAGE_COLUMNS = {"access": "TEXT NOT NULL DEFAULT ''"}
+# How a page looks to a visitor who is not logged in. Empty means the scan had no login.
+ACCESS = {"login": "Only with the login", "changes": "Public, but different with the login",
+          "public": "Public, the same without the login"}
 STATUS = {"running": "Running", "done": "Complete", "stopped": "Stopped early", "failed": "Failed", "": "Not recorded"}
 # Two tools seeing the same version give the same text, so it is kept once.
 VERSION_KINDS = ("known-cves", "eol", "outdated")
@@ -54,10 +59,11 @@ class Database:
     def _upgrade(self):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            existing = {row["name"] for row in self.db.execute("PRAGMA table_info(scans)")}
-            for name, definition in SCAN_COLUMNS.items():
-                if name not in existing:
-                    self.db.execute(f"ALTER TABLE scans ADD COLUMN {name} {definition}")
+            for table, columns in (("scans", SCAN_COLUMNS), ("pages", PAGE_COLUMNS)):
+                existing = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
+                for name, definition in columns.items():
+                    if name not in existing:
+                        self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
             for row in self.db.execute("SELECT id FROM scans WHERE uid IS NULL").fetchall():
                 self.db.execute("UPDATE scans SET uid = ? WHERE id = ?", (str(uuid.uuid4()), row["id"]))
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS scans_uid ON scans (uid)")
@@ -184,12 +190,11 @@ class Database:
         self.db.execute("INSERT OR IGNORE INTO technologies VALUES (?, ?, ?, ?, ?)",
                         (scan_id, name, version, cpe, source))
 
-    def add_page(self, scan_id, url):
-        self.db.execute("INSERT OR IGNORE INTO pages VALUES (?, ?)", (scan_id, url))
+    def add_page(self, scan_id, url, access=""):
+        self.db.execute("INSERT OR IGNORE INTO pages (scan_id, url, access) VALUES (?, ?, ?)", (scan_id, url, access))
 
     def pages(self, scan_id):
-        return [row["url"] for row in self.db.execute("SELECT url FROM pages WHERE scan_id = ? ORDER BY rowid",
-                                                      (scan_id,))]
+        return self.db.execute("SELECT url, access FROM pages WHERE scan_id = ? ORDER BY rowid", (scan_id,)).fetchall()
 
     def technologies(self, scan_id):
         return self.db.execute("SELECT * FROM technologies WHERE scan_id = ? ORDER BY version = '', name COLLATE NOCASE",

@@ -132,8 +132,11 @@ class Window(QMainWindow):
         box.addWidget(self.message)
         return bar
 
-    LOGIN_HELP = ("Optional. Sent only to the target host and forgotten when you close the app. "
-                  "Use a test account.")
+    LOGIN_HELP = ("1. Log in to the site in your browser with a test account.  2. Press F12, open the Network tab and "
+                  "reload the page.  3. Select the first request and copy its Cookie or Authorization request header.  "
+                  "4. Paste it here and press Test session.\n"
+                  "After the scan, Pages marks each page that only opens with the login. The login is sent only to the "
+                  "target host and forgotten when you close the app.")
 
     def apply_theme(self):
         name = self.preferences.theme.currentData()
@@ -220,7 +223,7 @@ class Window(QMainWindow):
         # The job carries its own scan id, so opening another scan meanwhile cannot misfile results.
         job.finding.connect(lambda finding: self._store(self.db.add_finding, job.scan_id, finding))
         job.technology.connect(lambda *tech: self._store(self.db.add_technology, job.scan_id, *tech))
-        job.page.connect(lambda url: self._store(self.db.add_page, job.scan_id, url))
+        job.page.connect(lambda *page: self._store(self.db.add_page, job.scan_id, *page))
         job.screenshot.connect(lambda finding, image: self._store(self.db.add_screenshot, job.scan_id, finding, image))
         job.finished.connect(lambda status, _: self._job_finished(job.scan_id, status))
         self.runner.submit(job)
