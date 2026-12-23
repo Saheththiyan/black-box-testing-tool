@@ -33,6 +33,14 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 
 **Logged-in scan** (optional): paste a cookie or `Authorization` header, then press **Test session**. It is sent only to the target host and is never saved. Use a test account.
 
+## Try it safely
+
+KTScan comes with a deliberately insecure demo site that only your own computer can open. Start it in one terminal, then scan `http://127.0.0.1:8000` and `https://127.0.0.1:8443`:
+
+```bash
+python3 ~/.local/share/ktscan/app/tests/demo_site.py
+```
+
 ## What it checks
 
 - **Whole site:** follows the site's own links and checks every page it finds

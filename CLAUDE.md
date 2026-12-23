@@ -51,5 +51,6 @@ Rules:
 - `tests/test_screenshots.py` and one test in `test_ui.py` need Xvfb, and Chromium or Google Chrome.
 - Tests start local `http.server` handlers and never touch the internet.
 - `tests/conftest.py` autouse fixture redirects `db.DATA_DIR` to tmp and makes `lookup.requests.get` raise, so lookups are offline.
+- `tests/demo_site.py` is the insecure site that users run to try the app. It must trigger every kind in `RULES`, apart from the few listed in its test.
 - Test fixtures build fake secrets at run time (e.g. `"sk_" + "live_" + ...`) so secret scanners do not flag them. Keep that pattern.
 - Use DVWA, Juice Shop or `example.com`, never real targets, in code, tests or screenshots.

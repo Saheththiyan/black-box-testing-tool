@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+import demo_site
 from ktscan.checks import CHECKS, Context
 from ktscan.db import Database
 from ktscan.issues import RULES, make
@@ -150,6 +151,13 @@ def test_tls(serve, tmp_path):
     kinds = {(f.kind, f.param) for f in run_checks(serve(Weak, context))}
     assert {("cert-invalid", ""), ("tls-old", "TLS 1.0"), ("tls-old", "TLS 1.1"), ("hsts-missing", ""),
             ("cookie-secure", "sid")} <= kinds
+
+
+def test_demo_site_shows_every_issue(serve):
+    kinds = {f.kind for url in (serve(demo_site.Bakery), serve(demo_site.Bakery, demo_site.certificate()))
+             for f in run_checks(url)}
+    # These need the internet, port 443 or a certificate that is trusted.
+    assert set(RULES) - kinds == {"eol", "outdated", "http-no-redirect", "cert-expiring"}
 
 
 def test_scoring_and_catalogue():

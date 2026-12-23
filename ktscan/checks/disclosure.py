@@ -2,6 +2,7 @@ import re
 import secrets
 from urllib.parse import urljoin, urlsplit
 
+import requests
 from bs4 import BeautifulSoup, Comment
 
 BANNERS = ("Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator", "X-Drupal-Cache",
@@ -88,6 +89,10 @@ def directory_listing(ctx):
             if ctx.client.in_scope(url) and path.count("/") > 1:
                 folders[urljoin(url, path.rpartition("/")[0] + "/")] = True
     for url in list(folders)[:20]:
-        response = ctx.client.get(url)
+        try:
+            response = ctx.client.get(url)
+        except requests.RequestException:  # such as another port that does not answer
+            ctx.log(f"Could not read {ctx.client.session.redact(url)}")
+            continue
         if response.status_code == 200 and LISTING_RE.search(response.text):
             ctx.report("listing", response.url, response.text[:600])
