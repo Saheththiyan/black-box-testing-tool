@@ -4,7 +4,7 @@ import threading
 import requests
 from PySide6.QtCore import QObject, Signal
 
-from . import screenshots
+from . import screenshots, zap
 from .checks import CHECKS, Context
 from .lookup import Lookup
 from .net import Client, OutOfScope, Stopped
@@ -76,12 +76,13 @@ def explain(error):
 class ChecksJob(ThreadJob):
     """The Python checks that run when a URL is scanned."""
 
-    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30, take_screenshots=True):
+    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30, take_screenshots=True, deep=False):
         super().__init__("checks", "Python checks", scan_id)
         self.lookup = Lookup(nvd_key, self.stopping, self.log.emit)
         self.client = Client(target, session, rate, self.stopping)
         self.max_pages = max_pages
         self.take_screenshots = take_screenshots
+        self.deep, self.rate, self.deep_result = deep, rate, "Not run"
 
     def work(self):
         found = {}
@@ -96,7 +97,8 @@ class ChecksJob(ThreadJob):
             return self._run_checks(ctx, found, checks)
         finally:  # a scan that was stopped needs this most
             self.coverage.emit({"login": bool(self.client.session), "checks": checks, "skipped": ctx.skipped,
-                                "gaps": list(dict.fromkeys(ctx.gaps)), "forms": sorted(ctx.forms)})
+                                "gaps": list(dict.fromkeys(ctx.gaps)), "forms": sorted(ctx.forms),
+                                "deep": self.deep_result if self.deep else None})
 
     def _run_checks(self, ctx, found, checks):
         session = self.client.session
@@ -119,6 +121,8 @@ class ChecksJob(ThreadJob):
                 checks[label] = f"Could not finish: {session.redact(str(error))[:200]}"
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
         message = self._session_after(ctx, home)
+        if self.deep:
+            message += " " + self._deep_scan(ctx)
         if self.take_screenshots:
             self.progress.emit(len(CHECKS), len(CHECKS), "Taking screenshots")
             self.log.emit("Taking screenshots…")
@@ -131,6 +135,22 @@ class ChecksJob(ThreadJob):
                 message += " You stopped it before all screenshots were taken."
         self.progress.emit(len(CHECKS), len(CHECKS), "Finished")
         return message
+
+    def _deep_scan(self, ctx):
+        """Run OWASP ZAP's active scan. Its failure is logged, not raised, so the normal results still stand."""
+        self.log.emit("Deep scan (OWASP ZAP): sending test attacks…")
+        try:
+            self.deep_result = zap.scan(ctx, self.rate,
+                                        lambda stage, done: self.progress.emit(done, 100, f"Deep scan: {stage}"))
+            self.log.emit(f"Deep scan: {self.deep_result}")
+            return f"Deep scan: {self.deep_result}"
+        except Stopped:
+            self.deep_result = "You stopped it, so some test attacks were not sent."
+            raise
+        except zap.ZapError as error:
+            self.deep_result = f"Could not run: {error}"
+            self.log.emit(f"Deep scan could not run: {error}")
+            return f"Deep scan could not run: {error}"
 
     def _session_after(self, ctx, home):
         if self.client.session:

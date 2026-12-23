@@ -47,3 +47,8 @@ def test_coverage_says_what_was_not_checked():
                  "a.example/&lt;i&gt;", "…and 2 more", "2 form(s)", "was not logged in", "Needs testing by hand"):
         assert text in page, text
     assert json.loads(to_json(db.scan(scan_id), [], [], []))["coverage"]["login"] is False
+    # When a deep scan ran, it is listed as checked and the forms were submitted, not left untested.
+    db.set_coverage(scan_id, {"login": True, "checks": {"Cookies": "Done"}, "gaps": [], "skipped": {},
+                              "forms": ["x", "y"], "deep": "Finished after 3 minute(s)."})
+    page = to_html(db.scan(scan_id), [], [], [])
+    assert "Deep scan with OWASP ZAP (Finished after 3 minute(s).)" in page and "form(s) were found" not in page

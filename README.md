@@ -49,6 +49,18 @@ python3 ~/.local/share/ktscan/app/tests/demo_site.py
 - **Leaked keys:** well-known API key formats in pages and the site's own JavaScript
 - **Encryption:** certificate, old TLS versions, passwords or content sent over HTTP
 - **Versions:** detected technologies, unsupported versions and known CVEs
+- **Coverage:** every report ends with what was checked, what was skipped (and why), and what still needs testing by hand
+
+In a **logged-in scan**, each page is also fetched without the login, and the report groups pages into those that are public, those that differ when logged in, and those that open only with the login.
+
+## Deep scan (optional, off by default)
+
+Tick **Deep scan** to also run [OWASP ZAP](https://www.zaproxy.org/), which sends real test attacks (SQL injection, cross-site scripting, path traversal and more) and fills in and submits the site's forms. This can find flaws the passive checks cannot, but it **can change or delete data, send emails or slow the site down**, so KTScan asks you to confirm each time.
+
+- Only run it with the client's separate written permission, on a system that can take it.
+- It stays inside the target's own host, obeys the same request limit, and skips addresses that look like they log out or change data.
+- Install it first: `sudo apt install zaproxy`. KTScan tells you if it is missing.
+- Its findings are marked **Found by OWASP ZAP** and, like all automated results, should be confirmed by hand.
 
 ## Screenshots
 
@@ -75,7 +87,7 @@ This product uses the NVD API but is not endorsed or certified by the NVD.
 
 ## Limits
 
-An automated scan cannot reliably find business-logic or access-control flaws. "No issues found" does not mean a site is secure.
+An automated scan cannot reliably find business-logic or access-control flaws, even with the deep scan on. "No issues found" does not mean a site is secure. Read the coverage section of each report and confirm important findings by hand.
 
 ## Development
 

@@ -47,6 +47,26 @@ def test_scan_needs_authorisation(window, serve):
     assert not window.authorised.isChecked()
 
 
+def test_deep_scan_is_confirmed_and_degrades_gracefully(window, serve, monkeypatch):
+    from ktscan import zap
+    monkeypatch.setattr(zap, "program", lambda: None)  # pretend ZAP is not installed, so no attacks are sent
+    answers = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: answers.pop(0))
+    window.url.setText(serve(Weak))
+    window.authorised.setChecked(True)
+    window.deep.setChecked(True)
+    answers.append(QMessageBox.StandardButton.No)
+    window.scan_button.click()
+    assert not window.db.scans() and not window.runner.current  # declined, so nothing ran
+
+    answers.append(QMessageBox.StandardButton.Yes)
+    window.scan_button.click()
+    wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive())
+    assert window.db.scan(window.scan_id)["status"] == "done"
+    assert '"deep": "Could not run' in window.db.scan(window.scan_id)["coverage"]
+    assert "needs OWASP ZAP" in window.overview.log.toPlainText()
+
+
 def test_scan_filter_rescore_and_history(window, serve):
     scan(window, serve(Weak))
     issues = window.issues

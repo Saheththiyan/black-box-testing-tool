@@ -2,7 +2,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
-                               QMainWindow, QStackedWidget, QVBoxLayout, QWidget)
+                               QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import report
 from ..issues import Finding
@@ -101,12 +101,15 @@ class Window(QMainWindow):
         self.url.returnPressed.connect(self._scan_or_stop)
         self.authorised = QCheckBox("I am authorised to test this")
         self.authorised.toggled.connect(self._sync)
+        self.deep = QCheckBox("Deep scan")
+        self.deep.setToolTip("Also run OWASP ZAP, which sends test attacks and fills in forms. "
+                             "Needs separate written permission, and the ZAP package installed.")
         self.login_toggle = button("Logged-in scan")
         self.login_toggle.setCheckable(True)
         self.login_toggle.toggled.connect(lambda on: self.login_panel.setVisible(on))
         self.scan_button = button("Scan", self._scan_or_stop, "primary")
         self.scan_button.setMinimumWidth(92)
-        line = row(self.url, self.authorised, self.login_toggle, self.scan_button, spacing=12)
+        line = row(self.url, self.authorised, self.deep, self.login_toggle, self.scan_button, spacing=12)
         line.setStretch(0, 1)
         box.addLayout(line)
 
@@ -205,19 +208,30 @@ class Window(QMainWindow):
         if not self.authorised.isChecked():
             return self._show_message("Tick the box to confirm you are authorised to test this target.")
         target, session = inputs
+        if self.deep.isChecked() and not self._confirm_deep():
+            return
         self.url.setText(target.url)
         self.scan_id = self.db.new_scan(session.redact(target.url))
         self.overview.log.clear()
         self.issues.details.issue_id = None
         job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value(),
                         self.preferences.nvd_key.text().strip(), self.preferences.pages.value(),
-                        self.preferences.screenshots.isChecked())
+                        self.preferences.screenshots.isChecked(), self.deep.isChecked())
         job.log.connect(self.overview.log.appendPlainText)
         job.progress.connect(self._progress)
         job.finished.connect(self._checks_finished)
         self._submit(job)
         self.refresh()
         self.go("overview")
+
+    def _confirm_deep(self):
+        answer = QMessageBox.warning(
+            self, "Deep scan",
+            "A deep scan sends real test attacks to the target and fills in and submits its forms. This can change or "
+            "delete data, send emails or slow the site down.\n\nOnly run it with the client's separate written "
+            "permission, on a system that can take it.\n\nStart the deep scan?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
 
     def _submit(self, job):
         # The job carries its own scan id, so opening another scan meanwhile cannot misfile results.
