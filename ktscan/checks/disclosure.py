@@ -5,6 +5,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup, Comment
 
+from ..net import join
 from . import crawl
 
 BANNERS = ("Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator", "X-Drupal-Cache",
@@ -86,7 +87,7 @@ def directory_listing(ctx):
     folders = {}
     for page in ctx.pages:
         for tag in BeautifulSoup(page.text, "html.parser").find_all(["script", "link", "img"]):
-            url = urljoin(page.url, tag.get("src") or tag.get("href") or "")
+            url = join(page.url, tag.get("src") or tag.get("href") or "")
             path = urlsplit(url).path
             if ctx.client.in_scope(url) and path.count("/") > 1:
                 folders[urljoin(url, path.rpartition("/")[0] + "/")] = True

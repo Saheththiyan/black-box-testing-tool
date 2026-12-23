@@ -31,7 +31,7 @@ from .checks.disclosure import COMMENT_RE
 from .checks.headers import hide_cookie
 from .checks.leaked_keys import find_keys
 from .issues import COOKIES, HEADERS
-from .net import Client, OutOfScope, parse_target
+from .net import Client, OutOfScope, join, parse_target
 
 BROWSERS = ("chromium", "google-chrome")
 SANDBOX = True
@@ -285,7 +285,7 @@ class _Camera:
                 response = self.outside[target.host].get(url, wait=MAX_WAIT)
             if not response.is_redirect:
                 break
-            url = urljoin(response.url, response.headers["Location"])
+            url = join(response.url, response.headers["Location"])
         return response
 
     def _live(self, url):

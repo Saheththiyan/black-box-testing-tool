@@ -1,12 +1,12 @@
 """Finds the site's own pages from links, the sitemap and scripts. Only visits pages; never submits forms."""
 import re
 from collections import Counter
-from urllib.parse import unquote, urldefrag, urljoin, urlsplit
+from urllib.parse import unquote, urldefrag, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
 
-from ..net import OutOfScope
+from ..net import OutOfScope, join
 
 # Following these could end the session or change data, because some sites act on a plain link.
 RISKY = re.compile(r"(?<![a-z])(?:log|sign)[-_ ]?(?:out|off)(?![a-z])|(?<![a-z])(?:delete|remove|destroy|drop|unsubscribe"
@@ -24,7 +24,7 @@ SAME_LIMIT = 3  # in a row; calendars and filters can offer endless addresses th
 NEW_WORDS = 3  # a variation with fewer words of its own than this shows the same thing
 
 RISK, NEEDS_LOGIN, NO_ANSWER = "Could log out or change data", "Needs a login or more rights", "Could not be read"
-LIMIT, REPEATS = "Over the page limit", "Variation of a page that kept showing the same content"
+LIMIT, REPEATS = "Over the page limit", "Variation of a page that kept showing nothing new"
 
 
 def _origin(url):
@@ -38,22 +38,18 @@ def _risky(text, pattern=RISKY):
 def links(soup, url):
     """Yield (address, whether the link text looks risky)."""
     base = soup.find("base", href=True)
-    start = urljoin(url, base["href"]) if base else url
+    start = join(url, base["href"]) or url if base else url
     for tag in soup.find_all(["a", "area", "iframe", "frame"]):
         href = tag.get("href") or tag.get("src")
-        if not href:
-            continue
-        try:
-            yield urldefrag(urljoin(start, href.strip())).url, _risky(tag.get_text(" ", strip=True))
-        except ValueError:
-            continue
+        if href and (address := join(start, href)):
+            yield urldefrag(address).url, _risky(tag.get_text(" ", strip=True))
 
 
 def in_script(text, url):
     """Yield (address, whether it looks like an action) for the addresses on this site that a script mentions."""
     for match in IN_SCRIPT.finditer(text):
         if len(match[2]) > 1:
-            yield urljoin(url, match[2]), _risky(match[2], ACTION)
+            yield join(url, match[2]), _risky(match[2], ACTION)
 
 
 def _group(url):
@@ -105,21 +101,23 @@ class _Crawl:
         self.seen.add(page.url)
         self.pages.append(page)
         said, known = words(soup), self.known.setdefault(_group(page.url), set())
-        if self.visits[_group(page.url)] > 1:
-            same = self.same[_group(page.url)] + 1
-            self.same[_group(page.url)] = same if len(said - known) < NEW_WORDS else 0
+        if self.visits[_group(page.url)] == 1:
+            self.same[_group(page.url)] = 0
+        else:
+            if len(said - known) >= NEW_WORDS:
+                self.same[_group(page.url)] = 0
         known |= said
         self.said.add(frozenset(said))
         access = self._access(page, soup)
         self.ctx.access.append(access)
         self.ctx.on_page(self.ctx.client.session.redact(page.url), access)
         for form in soup.find_all("form"):
-            self.ctx.forms.add(self.ctx.client.session.redact(urljoin(page.url, form.get("action") or "")))
+            self.ctx.forms.add(self.ctx.client.session.redact(join(page.url, form.get("action") or "")))
         if self.limit == 1:
             return
         self.add(links(soup, page.url))
         for tag in soup.find_all("script"):
-            url = urljoin(page.url, tag.get("src") or "")
+            url = join(page.url, tag.get("src") or "")
             if not tag.get("src"):
                 self.add(in_script(tag.get_text(), page.url), True)
             elif url not in self.scripts and self.ctx.client.in_scope(url):
@@ -136,6 +134,8 @@ class _Crawl:
             plain = client.get(page.url, login=False)
         except (requests.RequestException, OutOfScope):
             return ""
+        if plain.status_code == 429 or plain.status_code >= 500:
+            return ""  # the site had a problem, which says nothing about the login
         without = BeautifulSoup(plain.text, "html.parser")
         if ((plain.status_code, plain.url) != (page.status_code, page.url)
                 or _asks_password(without) and not _asks_password(soup)):
@@ -153,6 +153,7 @@ class _Crawl:
             if self.same[group] >= SAME_LIMIT:
                 ctx.skip(REPEATS, url)
                 continue
+            self.same[group] += 1  # keep() starts again from 0 if this shows something new
             try:
                 page = ctx.client.get(url)
             except (requests.RequestException, OutOfScope):
@@ -172,6 +173,7 @@ class _Crawl:
                 continue  # many apps answer every address with the same page
             self.visits[_group(page.url)] += 1
             self.keep(page, soup)
+            self.same[group] = self.same[_group(page.url)]  # differs from its own group after a redirect
         for url, *_ in self.queue:
             ctx.skip(LIMIT, url)
 
@@ -195,4 +197,5 @@ def _sitemap(ctx):
         text = ctx.client.get("/sitemap.xml").text
     except (requests.RequestException, OutOfScope):
         return []
-    return [(url.replace("&amp;", "&"), False) for url in re.findall(r"<loc>\s*(https?://[^<\s]+)\s*</loc>", text)[:500]]
+    found = re.findall(r"<loc>\s*(https?://[^<\s]+)\s*</loc>", text)[:500]
+    return [(url, False) for address in found if (url := join("", address.replace("&amp;", "&")))]

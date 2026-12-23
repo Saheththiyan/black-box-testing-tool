@@ -1,5 +1,7 @@
 """The optional OWASP ZAP deep scan. The pure logic is always tested; the live scan runs only if ZAP is installed."""
 import http.server
+import re
+import time
 from urllib.parse import unquote
 
 import pytest
@@ -55,38 +57,74 @@ def test_low_risk_keeps_a_small_score_and_unknown_cwe_is_dropped():
     assert low.severity in ("Low", "Info") and low.score < 4 and low.cwe == "" and low.confidence == "Unconfirmed"
 
 
-# ---- Live scan: needs the zaproxy package, so it is skipped where ZAP is not installed ----
+def test_addresses_that_are_left_alone():
+    def left_out(path):
+        return re.fullmatch(re.escape("https://reset.example") + zap.KEEP_OFF, "https://reset.example" + path)
+    assert not left_out("/") and not left_out("/item?id=1")  # the host name itself must not count
+    assert left_out("/logout") and left_out("/a?action=delete") and left_out("/changePassword")
 
-class Vulnerable(http.server.BaseHTTPRequestHandler):
-    """Reflects the q parameter straight into the page, which is a reflected cross-site scripting flaw."""
+
+# The live scan needs the zaproxy package, so it is skipped where that is not installed.
+
+class Outside(http.server.BaseHTTPRequestHandler):
+    seen = []
+
     def do_GET(self):
-        query = unquote(self.path.partition("?q=")[2])
+        Outside.seen.append(self.path)
         self.send_response(200)
-        self.send_header("Content-Type", "text/html")
         self.end_headers()
-        body = '<html><body><a href="/search?q=test">search</a><p>You searched for: ' + query + "</p></body></html>"
-        self.wfile.write(body.encode())
+    do_POST = do_GET
 
     def log_message(self, *args):
         pass
 
 
+class Shop(Outside):
+    """/app/search shows what it is sent as code. /app/ is not linked from the start page."""
+    seen, outside = [], ""
+
+    def do_GET(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        Shop.seen.append((time.monotonic(), self.command, self.path, self.headers.get("Cookie")))
+        path, _, query = self.path.partition("?")
+        page = {"/app/": f"<a href='{Shop.outside}'>x</a><a href='/logout'>x</a><a href='/app/deleteUser?id=1'>x</a>"
+                         "<a href='/app/search?q=a'>x</a><form method=post action='/app/comment'><input name=text></form>"
+                         "<form method=post action='/app/resetAll'><input name=sure></form>",
+                "/app/search": "Results for " + unquote(query.partition("=")[2]),
+                "/app/comment": "Thanks " + body}.get(path)
+        self.send_response(200 if page else 404)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write((page or "missing").encode())
+    do_POST = do_GET
+
+
 @pytest.mark.skipif(not zap.program(), reason="OWASP ZAP (zaproxy) is not installed")
-def test_live_deep_scan_finds_reflected_xss(serve, monkeypatch):
-    monkeypatch.setattr(zap, "SPIDER_MINUTES", 1)
-    real_prepare = zap._prepare
+def test_live_scan_finds_a_flaw_and_keeps_its_limits(serve, monkeypatch):
+    prepare = zap._prepare
 
-    def only_xss(ctx, z, rate):  # keep the scan quick and deterministic: run just the reflected-XSS rule
-        context = real_prepare(ctx, z, rate)
-        z.call("ascan/action/disableAllScanners")
-        z.call("ascan/action/enableScanners", ids="40012")
+    def one_rule(ctx, api, rate):  # all of them would take minutes
+        context = prepare(ctx, api, rate)
+        api.call("ascan/action/disableAllScanners")
+        api.call("ascan/action/enableScanners", ids="40012")
         return context
-    monkeypatch.setattr(zap, "_prepare", only_xss)
+    monkeypatch.setattr(zap, "_prepare", one_rule)
+    Shop.outside, shop, found = serve(Outside), serve(Shop), []
 
-    url = serve(Vulnerable)
-    found = []
-    ctx = Context(Client(parse_target(url), rate=50), found.append, lambda text: None, max_pages=10)
-    message = zap.scan(ctx, 50, lambda stage, done: None)
-    assert "Finished" in message
-    xss = [f for f in found if f.cwe == "CWE-79"]
-    assert xss and xss[0].source == "OWASP ZAP" and "q" == xss[0].param
+    class Moved(Outside):  # like a site that redirects from http to https
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", shop + "app/")
+            self.end_headers()
+    ctx = Context(Client(parse_target(serve(Moved)), Session.parse("sid=supersecretvalue"), rate=20), found.append,
+                  lambda text: None)
+    assert ctx.pages
+    Shop.seen.clear()
+    assert zap.scan(ctx, 20, lambda stage, done: None).startswith("Finished") and ctx.attacked and not ctx.gaps
+    assert {(f.cwe, f.url, f.param) for f in found} == {("CWE-79", shop + "app/search", "q")}
+    paths = {(method, path.partition("?")[0]) for _, method, path, _ in Shop.seen}
+    assert ("POST", "/app/comment") in paths  # a form that only a page away from the start page has
+    assert not {path for _, path in paths} & {"/logout", "/app/deleteUser", "/app/resetAll"} and not Outside.seen
+    assert {cookie for *_, cookie in Shop.seen} == {"sid=supersecretvalue"}
+    times = [when for when, *_ in Shop.seen]
+    assert all(later - first > 0.8 for first, later in zip(times, times[25:]))  # 20 a second, with a little slack

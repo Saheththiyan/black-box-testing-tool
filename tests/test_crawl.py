@@ -148,3 +148,39 @@ def test_pages_show_how_they_were_reached(serve):
         ctx.on_page = lambda page, access: reached.update({page.removeprefix(url): access})
         assert ctx.pages and reached == expected
     assert ctx.skipped[NEEDS_LOGIN]["urls"] == [url + "account"]
+
+
+def test_malformed_addresses_do_not_stop_the_scan(serve):
+    bad = "http://[bad"
+
+    class Broken(Members):
+        def do_GET(self):
+            if self.path == "/moved":
+                self.send_response(302)
+                self.send_header("Location", bad)
+                return self.end_headers()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(f"""<base href='{bad}'><a href='{bad}'>x</a><a href='/moved'>x</a><form action='{bad}'>
+                <input type=password></form><script src='{bad}'></script><img src='{bad}'><loc>{bad}</loc>""".encode())
+    ctx = context(serve(Broken), 50)
+    for _, check in CHECKS:
+        check(ctx)
+    assert "malformed script address" in ctx.gaps[0]
+
+
+def test_links_that_all_lead_to_the_same_page_are_not_all_followed(serve):
+    seen = []
+
+    class Shut(Members):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(302 if "?" in self.path else 200)
+            self.send_header("Location", "/login")
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            links = "".join(f"<a href='/item?id={n}'>x</a>" for n in range(100))
+            self.wfile.write(b"<input type=password>" if self.path == "/login" else links.encode())
+    ctx = context(serve(Shut), 50)
+    assert len(ctx.pages) == 2 and len(seen) < 12 and ctx.skipped[REPEATS]["count"] > 90

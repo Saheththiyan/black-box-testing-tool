@@ -49,6 +49,16 @@ class Target:
         return urlunsplit((self.scheme, self.netloc, self.path, self.query, ""))
 
 
+def join(base, address):
+    """urljoin for addresses written by a site, which can be malformed. Returns "" for those."""
+    try:
+        url = urljoin(base, address.strip())
+        urlsplit(url)
+        return url
+    except ValueError:
+        return ""
+
+
 def parse_target(text):
     """Turn what the user typed into a Target, or raise ValueError with a message fit for the UI."""
     text = text.strip()
@@ -155,13 +165,18 @@ class Client:
             # A session captured over HTTPS must not be repeated over plain HTTP.
             if login and not (self.target.scheme == "https" and url.startswith("http:")):
                 sent |= self.session.headers
-            response = self._http.request(method, url, headers=sent | (headers or {}), timeout=(min(8, wait), wait),
-                                          allow_redirects=False, stream=True, **kwargs)
+            try:
+                response = self._http.request(method, url, headers=sent | (headers or {}), timeout=(min(8, wait), wait),
+                                              allow_redirects=False, stream=True, **kwargs)
+            except requests.RequestException:
+                raise
+            except ValueError as error:  # the library also reads the redirect address, which can be malformed
+                raise requests.exceptions.InvalidURL(str(error)) from None
             self._read_body(response, 2 * wait)
             location = response.headers.get("Location")
             if not (response.is_redirect and location and redirects):
                 return response
-            url = urljoin(url, location)
+            url = join(url, location)
             redirects -= 1
             if not self.in_scope(url):
                 return response

@@ -1,13 +1,12 @@
 """Python checks. Each is a function taking a Context; CHECKS lists them in running order."""
 from functools import cached_property
-from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
 
 from ..issues import make
 from ..lookup import Lookup
-from ..net import MAX_BODY, OutOfScope, Stopped
+from ..net import MAX_BODY, OutOfScope, Stopped, join
 
 MAX_SCRIPTS = 60
 MAX_LISTED = 50  # addresses kept for each reason they were not checked
@@ -30,6 +29,7 @@ class Context:
         self.skipped = {}  # reason: {"count": how many addresses, "urls": the first of them}
         self.gaps = []  # what a check could not look at
         self.forms = set()
+        self.attacked = False  # whether the deep scan got as far as sending anything
         self.access = []  # for each page, how it looks without the login (see _Crawl._access)
         self._scripts = {}
 
@@ -65,7 +65,7 @@ class Context:
             soup = BeautifulSoup(page.text, "html.parser")
             links = [tag["src"] for tag in soup.find_all("script", src=True)]
             links += [tag["href"] for tag in soup.find_all("link", href=True, rel="modulepreload")]
-            every |= dict.fromkeys(urljoin(page.url, link) for link in links)
+            every |= dict.fromkeys(filter(None, (join(page.url, link) for link in links)))
         urls = [url for url in every if self.client.in_scope(url)]
         if len(every) > len(urls):
             self.gap(f"{len(every) - len(urls)} script(s) on other hosts were not read.")

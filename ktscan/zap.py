@@ -1,7 +1,7 @@
 """The optional deep scan: drives OWASP ZAP, which sends test attacks to the target and fills in its forms.
 
 ZAP sends its own requests, so the limits that ctx.client gives every other check are set up inside ZAP here: only
-the target's own origin, the same request limit, and none of the addresses that could log out or delete something.
+the site's own origin, the same request limit, and none of the addresses that could log out or delete something.
 """
 import atexit
 import re
@@ -18,16 +18,17 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 
 from .issues import Finding
-from .net import Stopped
+from .net import Stopped, parse_target
 
 START_SECONDS = 180  # an old computer needs a while to start Java
 SPIDER_MINUTES, MAX_MINUTES = 5, 60
 SOURCE = "OWASP ZAP"
+MISSING = "The deep scan needs OWASP ZAP. Install it with: sudo apt install zaproxy."
 # Rules left out: those that try to crash the server (30001, 30002, 40044), the one that opens its own browser and so
 # escapes the limits above (40026), and those that repeat KTScan's own checks or only inform.
 LEFT_OUT = "30001,30002,40044,40026,0,40034,10047,10058,10104,10106"
-# Wider than crawl.RISKY, because the test attacks are sent to every address that this lets through.
-KEEP_OFF = (r"(?i).*(?:(?:log|sign)[-_ ]?(?:out|off)|delete|remove|destroy|drop|unsubscribe|cancel|revoke|reset|disable"
+# What may not follow the origin. Wider than crawl.RISKY, because everything that this lets through is attacked.
+KEEP_OFF = (r"[/?#].*(?i:(?:log|sign)[-_ ]?(?:out|off)|delete|remove|destroy|drop|unsubscribe|cancel|revoke|reset|disable"
             r"|deactivate|purge|end[-_ ]?session|(?:change|update|new|set)[-_ ]?pass).*")
 
 _TAKEOVER = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
@@ -73,7 +74,7 @@ class _Zap:
 @contextmanager
 def _running(ctx):
     if not program():
-        raise ZapError("The deep scan needs OWASP ZAP. Install it with: sudo apt install zaproxy")
+        raise ZapError(MISSING)
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
@@ -107,25 +108,33 @@ def _running(ctx):
                 atexit.unregister(process.kill)
 
 
+def _site(ctx):
+    """Where the pages are, which is not the entered address if that redirects, such as from http to https."""
+    return parse_target(ctx.home.url)
+
+
 def _prepare(ctx, zap, rate):
     """Set the limits before the first request goes out."""
-    inside = re.escape(ctx.target.origin) + r"(?:[/?#].*)?"
+    site = _site(ctx)
+    inside, keep_off = re.escape(site.origin) + r"(?:[/?#].*)?", re.escape(site.origin) + KEEP_OFF
     zap.call("core/action/setMode", mode="protect")  # ZAP then refuses to attack anything outside the context
     context = zap.call("context/action/newContext", contextName="target")["contextId"]
     zap.call("context/action/includeInContext", contextName="target", regex=inside)
-    zap.call("context/action/excludeFromContext", contextName="target", regex=KEEP_OFF)
+    zap.call("context/action/excludeFromContext", contextName="target", regex=keep_off)
     for part in ("spider", "ascan"):
-        zap.call(f"{part}/action/excludeFromScan", regex=KEEP_OFF)
+        zap.call(f"{part}/action/excludeFromScan", regex=keep_off)
     zap.call("network/action/addRateLimitRule", description="KTScan", enabled="true", matchRegex="true",
              matchString=".*", requestsPerSecond=rate, groupBy="rule")
-    for name, value in ctx.client.session.headers.items():
+    # As in net.Client, a login captured over HTTPS is not repeated over plain HTTP.
+    login = {} if (ctx.target.scheme, site.scheme) == ("https", "http") else ctx.client.session.headers
+    for name, value in login.items():
         zap.call("replacer/action/addRule", description=name, enabled="true", matchType="REQ_HEADER",
                  matchRegex="false", matchString=name, replacement=value, url=inside)
     zap.call("pscan/action/setEnabled", enabled="false")  # KTScan does the checks that only look
     zap.call("ascan/action/disableScanners", ids=LEFT_OUT)
     zap.call("ascan/action/setOptionThreadPerHost", Integer=4)
     zap.call("ascan/action/setOptionMaxScanDurationInMins", Integer=MAX_MINUTES)
-    zap.call("ascan/action/setOptionMaxRuleDurationInMins", Integer=MAX_MINUTES // 4)
+    zap.call("ascan/action/setOptionMaxRuleDurationInMins", Integer=max(1, MAX_MINUTES // 4))
     zap.call("spider/action/setOptionMaxDuration", Integer=SPIDER_MINUTES)
     zap.call("spider/action/setOptionPostForm", Boolean="true")
     return context
@@ -144,25 +153,37 @@ def scan(ctx, rate, on_progress):
     What was found so far is kept if the user stops it or ZAP fails."""
     with _running(ctx) as zap:
         context = _prepare(ctx, zap, rate)
-        inside = re.compile(re.escape(ctx.target.origin) + r"(?:[/?#].*)?")
+        origin = _site(ctx).origin
         for page in ctx.pages:
             ctx.check_stop()
-            if inside.fullmatch(page.url) and not re.fullmatch(KEEP_OFF, page.url):
+            if re.fullmatch(re.escape(origin) + KEEP_OFF, page.url):
+                ctx.skip("Left out of the deep scan, because test attacks there could change data", page.url)
+            else:
                 zap.call("core/action/accessUrl", url=page.url, followRedirects="false")
         try:
             on_progress("Finding forms", 0)
-            spider = zap.call("spider/action/scan", url=ctx.target.origin + "/", contextName="target")["scan"]
+            ctx.attacked = True
+            spider = zap.call("spider/action/scan", url=origin + "/", contextName="target")["scan"]
             _wait(ctx, zap, "spider", spider, lambda done: on_progress("Finding forms", done))
             on_progress("Sending test attacks", 0)
             started = time.monotonic()
             attack = zap.call("ascan/action/scan", contextId=context, recurse="true")["scan"]
             _wait(ctx, zap, "ascan", attack, lambda done: on_progress("Sending test attacks", done))
+            if unfinished := _unfinished(zap, attack):
+                ctx.gap(f"Test attacks that ran out of time: {', '.join(unfinished)}.")
             minutes = (time.monotonic() - started) / 60
         finally:
             _report(ctx, zap)
         if minutes >= MAX_MINUTES:
             return f"Stopped at its limit of {MAX_MINUTES} minutes, so some tests were not run."
         return f"Finished after {max(1, round(minutes))} minute(s)."
+
+
+def _unfinished(zap, attack):
+    """Names of the rules that a time limit cut short."""
+    hosts = zap.call("ascan/view/scanProgress", scanId=attack)["scanProgress"]
+    plugins = [plugin["Plugin"] for host in hosts if isinstance(host, dict) for plugin in host["HostProcess"]]
+    return [name for name, _, _, state, *_ in plugins if state != "Complete"]
 
 
 def _report(ctx, zap):

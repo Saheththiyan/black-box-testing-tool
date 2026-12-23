@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install with the real installer
-        run: apt-get update && apt-get install -y openssl && ./install.sh --yes
+        run: apt-get update && apt-get install -y openssl zaproxy && ./install.sh --yes
       - name: Check the command
         run: test -x "$(command -v ktscan)"
       - name: Test

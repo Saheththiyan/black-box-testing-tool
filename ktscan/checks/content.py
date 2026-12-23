@@ -1,7 +1,9 @@
 """Problems in the HTML of a page: insecure logins, mixed content and unprotected outside scripts."""
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
+
+from ..net import join
 
 
 def page_content(page):
@@ -10,7 +12,7 @@ def page_content(page):
 
     for form in soup.find_all("form"):
         if form.find("input", type=lambda kind: (kind or "").lower() == "password"):
-            action = urljoin(page.url, form.get("action") or "")
+            action = join(page.url, form.get("action") or "")
             if action.startswith("http:"):
                 yield "login-http", f"A form with a password field sends its data to {action}", ""
 
@@ -23,7 +25,7 @@ def page_content(page):
 
     outside = {}
     for tag in soup.find_all("script", src=True):
-        url = urljoin(page.url, tag["src"])
+        url = join(page.url, tag["src"])
         host = urlsplit(url).hostname
         if host and host != urlsplit(page.url).hostname and not tag.get("integrity"):
             outside.setdefault(host, []).append(url)

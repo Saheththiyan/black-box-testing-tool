@@ -42,8 +42,9 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
 5. Test that it fires on the `Weak` handler in `tests/test_core.py` and stays silent on `Strict`.
 
 Rules:
-- Requests go only through `ctx.client`. The exceptions are the TLS check, which contacts only `ctx.target.host`, and outside content for screenshots.
-- Never change data on the target, submit forms, or brute-force.
+- Requests go only through `ctx.client`. The exceptions are the TLS check, which contacts only `ctx.target.host`, outside content for screenshots, and the deep scan.
+- Addresses written by a site can be malformed: use `net.join`, not `urljoin`.
+- Never change data on the target, submit forms, or brute-force. Only the deep scan may do the first two.
 - Never put secret values in evidence text (screenshots may show them): name the variable or cookie, not its value.
 - A status code alone is not evidence, because many sites answer every path with 200.
 - Do not score an issue above its real impact.

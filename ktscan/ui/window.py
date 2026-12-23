@@ -4,7 +4,7 @@ from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
                                QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import report
+from .. import report, zap
 from ..issues import Finding
 from ..net import Session, parse_target
 from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest
@@ -25,7 +25,7 @@ class Window(QMainWindow):
         self.retake = None
         self.setWindowTitle("KTScan")
         self.resize(1320, 840)
-        self.setMinimumSize(980, 620)
+        self.setMinimumSize(1120, 680)
 
         self.overview, self.issues = OverviewPage(), IssuesPage(self.db.screenshot)
         self.history, self.preferences = HistoryPage(), SettingsPage(self.settings)
@@ -185,6 +185,7 @@ class Window(QMainWindow):
     def _url_edited(self):
         # Permission is given per target, so a different address needs a new tick.
         self.authorised.setChecked(False)
+        self.deep.setChecked(False)
         self._show_message("")
 
     def _inputs(self):
@@ -208,8 +209,11 @@ class Window(QMainWindow):
         if not self.authorised.isChecked():
             return self._show_message("Tick the box to confirm you are authorised to test this target.")
         target, session = inputs
-        if self.deep.isChecked() and not self._confirm_deep():
-            return
+        if self.deep.isChecked():
+            if not zap.program():  # better now than at the end of the scan
+                return self._show_message(f"{zap.MISSING} Or untick Deep scan.")
+            if not self._confirm_deep(target):
+                return
         self.url.setText(target.url)
         self.scan_id = self.db.new_scan(session.redact(target.url))
         self.overview.log.clear()
@@ -224,11 +228,11 @@ class Window(QMainWindow):
         self.refresh()
         self.go("overview")
 
-    def _confirm_deep(self):
+    def _confirm_deep(self, target):
         answer = QMessageBox.warning(
             self, "Deep scan",
-            "A deep scan sends real test attacks to the target and fills in and submits its forms. This can change or "
-            "delete data, send emails or slow the site down.\n\nOnly run it with the client's separate written "
+            f"A deep scan sends real test attacks to {target.origin} and fills in and submits its forms. This can "
+            "change or delete data, send emails or slow the site down.\n\nOnly run it with the client's separate written "
             "permission, on a system that can take it.\n\nStart the deep scan?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         return answer == QMessageBox.StandardButton.Yes
@@ -318,6 +322,7 @@ class Window(QMainWindow):
         self.issues.details.issue_id = None
         self.url.setText(self.db.scan(scan_id)["url"])
         self.authorised.setChecked(False)
+        self.deep.setChecked(False)
         self.refresh()
         self.go("overview")
 

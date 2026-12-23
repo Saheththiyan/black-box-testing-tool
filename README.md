@@ -25,7 +25,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 ## Use
 
 1. Enter a URL and tick **I am authorised to test this**.
-2. Press **Scan**. The app follows links on the same host and checks each page it finds, 30 by default (change this in **Settings**). It never submits forms, and it skips links that look like they log out or delete something.
+2. Press **Scan**. The app follows links on the same host and checks each page it finds, up to 100 by default (change this in **Settings**). Unless you turn on the deep scan, it never submits forms. It skips links that look like they log out or delete something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
 4. At the end of a scan, KTScan takes a screenshot for each issue that can be shown. You can view, retake or remove it.
 5. Press **Export report** to save the scan, with its screenshots, as HTML (print it from a browser to get a PDF) or JSON.
@@ -55,12 +55,12 @@ In a **logged-in scan**, each page is also fetched without the login, and the re
 
 ## Deep scan (optional, off by default)
 
-Tick **Deep scan** to also run [OWASP ZAP](https://www.zaproxy.org/), which sends real test attacks (SQL injection, cross-site scripting, path traversal and more) and fills in and submits the site's forms. This can find flaws the passive checks cannot, but it **can change or delete data, send emails or slow the site down**, so KTScan asks you to confirm each time.
+Tick **Deep scan** to also run [OWASP ZAP](https://www.zaproxy.org/), which sends real test attacks (SQL injection, cross-site scripting, path traversal and more) and fills in and submits the site's forms. This can find flaws the passive checks cannot, but it **can change or delete data, send emails or slow the site down**, so KTScan asks you to confirm each time. It can take up to an hour.
 
 - Only run it with the client's separate written permission, on a system that can take it.
-- It stays inside the target's own host, obeys the same request limit, and skips addresses that look like they log out or change data.
+- It stays on the target, obeys the same request limit, and skips addresses that look like they log out, delete something or change a password. Attacks that could crash the server are left out.
 - Install it first: `sudo apt install zaproxy`. KTScan tells you if it is missing.
-- Its findings are marked **Found by OWASP ZAP** and, like all automated results, should be confirmed by hand.
+- Its findings have written evidence but no screenshot. They are marked **Found by OWASP ZAP** and, like all automated results, should be confirmed by hand.
 
 ## Screenshots
 
@@ -74,8 +74,6 @@ KTScan opens the site in a real Chromium or Chrome window on an invisible screen
 - **No picture:** issues that a browser cannot show, such as an old TLS version, or a version whose source is not found again, have written evidence only.
 
 **Screenshots show real passwords and keys that the site exposes, and logged-in pages can show personal data. Send reports only to the owner of the site, over a secure channel.** Your own pasted login is not sent to other sites, and it is hidden if a page repeats it.
-
-**Screenshots show real passwords and keys that the site exposes, and logged-in pages can show personal data. Send reports only to the owner of the site, over a secure channel.** Your own pasted login is hidden.
 
 Pages load content from other sites, such as fonts and scripts, as they would for a visitor. Requests that could change data, such as form submissions, are blocked. Screenshots need Xvfb and Chromium or Google Chrome, which `install.sh` adds, and do not work when the app runs as root. You can turn them off in **Settings**.
 

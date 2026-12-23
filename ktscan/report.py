@@ -104,13 +104,15 @@ def _coverage(scan):
     coverage = json.loads(scan["coverage"])
     deep = coverage.get("deep")
     done = [name for name, result in coverage["checks"].items() if result == "Done"]
-    if deep:
-        done.append(f"Deep scan with OWASP ZAP ({deep})")
     missed = [f"{name}: {result}" for name, result in coverage["checks"].items() if result != "Done"]
     missed += coverage["gaps"]
     if not coverage["login"]:
         missed.append("Pages behind a login. This scan was not logged in.")
-    if coverage["forms"] and not deep:
+    if deep:
+        (done if deep["done"] else missed).append(f"Deep scan with OWASP ZAP: {deep['text']}")
+    else:
+        missed.append("Test attacks, such as SQL injection. The deep scan was not turned on.")
+    if coverage["forms"] and not (deep and deep["attacked"]):
         missed.append(f"{len(coverage['forms'])} form(s) were found but never sent, so how the site handles what "
                       "people type was not tested.")
     skipped = "".join(f"<details><summary>{escape(reason)}: {entry['count']}</summary>"

@@ -31,7 +31,10 @@ def technologies(ctx):
         signature = _signature(page)
         if signature not in signatures:
             signatures.add(signature)
-            found |= {(name, tech["version"]) for name, tech in analyzer.analyze_from_response(page, "fast").items()}
+            try:
+                found |= {(name, tech["version"]) for name, tech in analyzer.analyze_from_response(page, "fast").items()}
+            except ValueError:  # the library does not expect malformed script addresses
+                ctx.gap(f"Technologies could not be read from {page.url}, because it has a malformed script address.")
     versioned = {name for name, version in found if version}
     found = sorted((name, version) for name, version in found if version or name not in versioned)
     for name, version in found:

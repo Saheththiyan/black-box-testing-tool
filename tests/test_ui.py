@@ -4,6 +4,7 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
+from ktscan import zap
 from ktscan.db import Database
 from ktscan.ui.window import Window
 from test_core import Strict, Weak, serve  # noqa: F401
@@ -47,24 +48,30 @@ def test_scan_needs_authorisation(window, serve):
     assert not window.authorised.isChecked()
 
 
-def test_deep_scan_is_confirmed_and_degrades_gracefully(window, serve, monkeypatch):
-    from ktscan import zap
-    monkeypatch.setattr(zap, "program", lambda: None)  # pretend ZAP is not installed, so no attacks are sent
-    answers = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: answers.pop(0))
+def test_deep_scan_is_confirmed_and_its_failure_is_reported(window, serve, monkeypatch, tmp_path):
+    answers, asked = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: asked.append(args[2]) or answers.pop(0))
+    monkeypatch.setattr(zap, "program", lambda: None)
     window.url.setText(serve(Weak))
     window.authorised.setChecked(True)
     window.deep.setChecked(True)
-    answers.append(QMessageBox.StandardButton.No)
     window.scan_button.click()
-    assert not window.db.scans() and not window.runner.current  # declined, so nothing ran
+    assert "apt install zaproxy" in window.message.text() and not asked and not window.db.scans()
+    monkeypatch.setattr(zap, "program", lambda: "zaproxy")
+    window.scan_button.click()
+    assert window.url.text().rstrip("/") in asked[0] and not window.db.scans()
 
-    answers.append(QMessageBox.StandardButton.Yes)
+    def broken(*args):
+        raise zap.ZapError("OWASP ZAP did not start.")
+    monkeypatch.setattr(zap, "scan", broken)
     window.scan_button.click()
     wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive())
-    assert window.db.scan(window.scan_id)["status"] == "done"
-    assert '"deep": "Could not run' in window.db.scan(window.scan_id)["coverage"]
-    assert "needs OWASP ZAP" in window.overview.log.toPlainText()
+    assert window.db.scan(window.scan_id)["status"] == "done" and window.issues.model.rowCount() > 10
+    window.export_report(tmp_path / "r.html")
+    missed = (tmp_path / "r.html").read_text().partition("<h3>Not checked</h3>")[2]
+    assert "Deep scan with OWASP ZAP: OWASP ZAP did not start." in missed
+    window.url.textEdited.emit("x")
+    assert not window.deep.isChecked()  # permission is for one target
 
 
 def test_scan_filter_rescore_and_history(window, serve):

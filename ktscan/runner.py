@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, Signal
 from . import screenshots, zap
 from .checks import CHECKS, Context
 from .lookup import Lookup
-from .net import Client, OutOfScope, Stopped
+from .net import Client, OutOfScope, Stopped, join
 
 
 class Job(QObject):
@@ -82,7 +82,8 @@ class ChecksJob(ThreadJob):
         self.client = Client(target, session, rate, self.stopping)
         self.max_pages = max_pages
         self.take_screenshots = take_screenshots
-        self.deep, self.rate, self.deep_result = deep, rate, "Not run"
+        self.deep, self.rate = deep, rate
+        self.deep_result = {"done": False, "text": "Not reached."}
 
     def work(self):
         found = {}
@@ -98,7 +99,7 @@ class ChecksJob(ThreadJob):
         finally:  # a scan that was stopped needs this most
             self.coverage.emit({"login": bool(self.client.session), "checks": checks, "skipped": ctx.skipped,
                                 "gaps": list(dict.fromkeys(ctx.gaps)), "forms": sorted(ctx.forms),
-                                "deep": self.deep_result if self.deep else None})
+                                "deep": self.deep_result | {"attacked": ctx.attacked} if self.deep else None})
 
     def _run_checks(self, ctx, found, checks):
         session = self.client.session
@@ -108,7 +109,7 @@ class ChecksJob(ThreadJob):
         except requests.RequestException as error:
             raise ScanError(session.redact(explain(error))) from None
         location = home.headers.get("Location", "")
-        if home.is_redirect and not self.client.in_scope(requests.compat.urljoin(home.url, location)):
+        if home.is_redirect and not self.client.in_scope(join(home.url, location)):
             raise ScanError(f"This address redirects to {location}, a different host. "
                             "Scan that address instead if you are authorised to test it.")
         for number, (label, check) in enumerate(CHECKS):
@@ -120,44 +121,51 @@ class ChecksJob(ThreadJob):
             except (requests.RequestException, OutOfScope, OSError) as error:
                 checks[label] = f"Could not finish: {session.redact(str(error))[:200]}"
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
-        message = self._session_after(ctx, home)
-        if self.deep:
-            message += " " + self._deep_scan(ctx)
-        if self.take_screenshots:
+        message, notes = self._session_after(ctx, home), []
+        if self.take_screenshots:  # before the deep scan, which can fill the site with test data
             self.progress.emit(len(CHECKS), len(CHECKS), "Taking screenshots")
             self.log.emit("Taking screenshots…")
             try:
                 screenshots.take(ctx, found.values(), self.screenshot.emit)
             except screenshots.ScreenshotError as error:
                 self.log.emit(str(error))
-                message += f" No screenshots: {error}"
+                notes.append(f"No screenshots: {error}")
             except Stopped:  # every check has finished, so the scan itself is complete
-                message += " You stopped it before all screenshots were taken."
+                if self.deep:
+                    raise
+                return f"{message} You stopped it before all screenshots were taken."
+        if self.deep:
+            notes.append(self._deep_scan(ctx))
+            if message == "Finished.":  # the attacks can end the login too
+                message = self._session_after(ctx, home)
         self.progress.emit(len(CHECKS), len(CHECKS), "Finished")
-        return message
+        return " ".join([message, *notes])
 
     def _deep_scan(self, ctx):
         """Run OWASP ZAP's active scan. Its failure is logged, not raised, so the normal results still stand."""
-        self.log.emit("Deep scan (OWASP ZAP): sending test attacks…")
+        self.progress.emit(0, 100, "Deep scan: starting OWASP ZAP")
+        self.log.emit("Deep scan with OWASP ZAP…")
         try:
-            self.deep_result = zap.scan(ctx, self.rate,
-                                        lambda stage, done: self.progress.emit(done, 100, f"Deep scan: {stage}"))
-            self.log.emit(f"Deep scan: {self.deep_result}")
-            return f"Deep scan: {self.deep_result}"
+            text = zap.scan(ctx, self.rate, lambda stage, done: self.progress.emit(done, 100, f"Deep scan: {stage}"))
+            self.deep_result = {"done": True, "text": text}
         except Stopped:
-            self.deep_result = "You stopped it, so some test attacks were not sent."
+            self.deep_result = {"done": False, "text": "Stopped early."}
             raise
-        except zap.ZapError as error:
-            self.deep_result = f"Could not run: {error}"
-            self.log.emit(f"Deep scan could not run: {error}")
-            return f"Deep scan could not run: {error}"
+        except (zap.ZapError, OSError) as error:
+            self.deep_result = {"done": False, "text": self.client.session.redact(str(error))}
+        message = f"Deep scan: {self.deep_result['text']}"
+        self.log.emit(message)
+        return message
 
     def _session_after(self, ctx, home):
         if self.client.session:
             if not {"login", "changes"} & set(ctx.access):
                 return ("Finished, but no page was different with the login. It may have expired, so check it with "
                         "Test session.")
-            after = self.client.get(self.client.target.url)
+            try:
+                after = self.client.get(self.client.target.url)
+            except requests.RequestException:
+                return "Finished, but the site stopped answering at the end of the scan. Results may be incomplete."
             if (after.status_code, after.url) != (home.status_code, home.url):
                 return "Finished, but the login session seems to have ended during the scan. Results may be incomplete."
         return "Finished."
