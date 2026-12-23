@@ -4,6 +4,7 @@ import threading
 import requests
 from PySide6.QtCore import QObject, Signal
 
+from . import screenshots
 from .checks import CHECKS, Context
 from .lookup import Lookup
 from .net import Client, OutOfScope, Stopped
@@ -14,6 +15,7 @@ class Job(QObject):
     finding = Signal(object)
     technology = Signal(str, str, str, str)  # name, version, cpe, source
     page = Signal(str)
+    screenshot = Signal(object, object)  # finding and PNG bytes
     progress = Signal(int, int, str)
     finished = Signal(str, str)  # status (done, failed, stopped) and a message for the user
 
@@ -73,14 +75,20 @@ def explain(error):
 class ChecksJob(ThreadJob):
     """The Python checks that run when a URL is scanned."""
 
-    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30):
+    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30, started=""):
         super().__init__("checks", "Python checks", scan_id)
         self.lookup = Lookup(nvd_key, self.stopping, self.log.emit)
         self.client = Client(target, session, rate, self.stopping)
         self.max_pages = max_pages
+        self.started = started  # shown on the screenshots; empty means take none
 
     def work(self):
-        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit, self.lookup,
+        found = {}
+
+        def add(finding):
+            found.setdefault((finding.kind, finding.url, finding.param), finding)
+            self.finding.emit(finding)
+        ctx = Context(self.client, add, self.log.emit, self.technology.emit, self.lookup,
                       self.page.emit, self.max_pages)
         session = self.client.session
         self.progress.emit(0, len(CHECKS), "Connecting")
@@ -99,12 +107,47 @@ class ChecksJob(ThreadJob):
                 check(ctx)
             except (requests.RequestException, OutOfScope, OSError) as error:
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
+        message = self._session_after(home)
+        if self.started:
+            self.progress.emit(len(CHECKS), len(CHECKS), "Taking screenshots")
+            self.log.emit("Taking screenshots…")
+            try:
+                screenshots.take(ctx, found.values(), self.screenshot.emit, self.started)
+            except screenshots.ScreenshotError as error:
+                self.log.emit(str(error))
+                message += f" No screenshots: {error}"
+            except Stopped:  # every check has finished, so the scan itself is complete
+                message += " You stopped it before all screenshots were taken."
         self.progress.emit(len(CHECKS), len(CHECKS), "Finished")
-        if session:
+        return message
+
+    def _session_after(self, home):
+        if self.client.session:
             after = self.client.get(self.client.target.url)
             if (after.status_code, after.url) != (home.status_code, home.url):
                 return "Finished, but the login session seems to have ended during the scan. Results may be incomplete."
         return "Finished."
+
+
+class ScreenshotJob(ThreadJob):
+    """Takes the screenshot of one finding again."""
+
+    def __init__(self, scan_id, target, session, rate, finding, started):
+        super().__init__("screenshot", "Screenshot", scan_id)
+        self.client = Client(target, session, rate, self.stopping)
+        self.wanted, self.started = finding, started
+
+    def work(self):
+        images, messages = [], []
+        ctx = Context(self.client, None, messages.append, max_pages=1)
+        try:
+            screenshots.take(ctx, [self.wanted], lambda _, image: images.append(image), self.started)
+        except screenshots.ScreenshotError as error:
+            raise ScanError(str(error)) from None
+        if not images:
+            raise ScanError(messages[-1])
+        self.screenshot.emit(self.wanted, images[0])
+        return "Screenshot saved."
 
 
 class SessionTest(ThreadJob):

@@ -5,8 +5,9 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
                                QMainWindow, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import report
+from ..issues import Finding
 from ..net import Session, parse_target
-from ..runner import ChecksJob, Runner, SessionTest
+from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest
 from . import theme
 from .issues_page import IssuesPage
 from .pages import HistoryPage, OverviewPage, SettingsPage
@@ -21,11 +22,12 @@ class Window(QMainWindow):
         self.runner = Runner()
         self.scan_id = None
         self.session_test = None
+        self.retake = None
         self.setWindowTitle("Black Box Testing Tool")
         self.resize(1320, 840)
         self.setMinimumSize(980, 620)
 
-        self.overview, self.issues = OverviewPage(), IssuesPage()
+        self.overview, self.issues = OverviewPage(), IssuesPage(self.db.screenshot)
         self.history, self.preferences = HistoryPage(), SettingsPage(self.settings)
         self.pages = {"overview": self.overview, "issues": self.issues, "history": self.history,
                       "settings": self.preferences}
@@ -51,6 +53,8 @@ class Window(QMainWindow):
         self.overview.severity_clicked.connect(self._open_severity)
         self.issues.vector_changed.connect(self._set_vector)
         self.issues.export_clicked.connect(self._choose_export)
+        self.issues.screenshot_wanted.connect(self._take_screenshot)
+        self.issues.screenshot_removed.connect(self._remove_screenshot)
         self.history.opened.connect(self.open_scan)
         self.history.deleted.connect(self._delete_scan)
         for signal, action in ((self.history.folder_added, self.db.add_folder),
@@ -203,7 +207,8 @@ class Window(QMainWindow):
         self.overview.log.clear()
         self.issues.details.issue_id = None
         job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value(),
-                        self.preferences.nvd_key.text().strip(), self.preferences.pages.value())
+                        self.preferences.nvd_key.text().strip(), self.preferences.pages.value(),
+                        self.db.scan(self.scan_id)["authorised_at"] if self.preferences.screenshots.isChecked() else "")
         job.log.connect(self.overview.log.appendPlainText)
         job.progress.connect(self._progress)
         job.finished.connect(self._checks_finished)
@@ -216,6 +221,7 @@ class Window(QMainWindow):
         job.finding.connect(lambda finding: self._store(self.db.add_finding, job.scan_id, finding))
         job.technology.connect(lambda *tech: self._store(self.db.add_technology, job.scan_id, *tech))
         job.page.connect(lambda url: self._store(self.db.add_page, job.scan_id, url))
+        job.screenshot.connect(lambda finding, image: self._store(self.db.add_screenshot, job.scan_id, finding, image))
         job.finished.connect(lambda status, _: self._job_finished(job.scan_id, status))
         self.runner.submit(job)
 
@@ -257,6 +263,39 @@ class Window(QMainWindow):
         self.test_button.setEnabled(True)
         self._login_note(message, "good" if status == "done" else "error")
 
+    def _take_screenshot(self, finding_id):
+        scan = self.db.scan(self.scan_id)
+        inputs = self._inputs()
+        if not inputs:
+            return
+        try:
+            same = inputs[0].host == parse_target(scan["url"]).host
+        except ValueError:
+            same = False
+        if not same:
+            return self._show_message("The address above is a different site. Open this scan again from History.")
+        if not self.authorised.isChecked():
+            return self._show_message("Tick the authorisation box first: this sends requests to the target.")
+        issue = next(f for f in self.db.findings(self.scan_id) if f["id"] == finding_id)
+        finding = Finding(**{name: issue[name] for name in Finding.__dataclass_fields__})
+        self.retake = job = ScreenshotJob(self.scan_id, *inputs, self.preferences.rate.value(), finding,
+                                          scan["authorised_at"])
+        job.screenshot.connect(lambda finding, image: self._store(self.db.add_screenshot, job.scan_id, finding, image))
+        job.finished.connect(self._screenshot_taken)
+        self.refresh()
+        self.statusBar().showMessage("Taking a screenshot…")
+        job.start()
+
+    def _screenshot_taken(self, status, message):
+        self.retake = None
+        self.statusBar().showMessage(message if status == "done" else "", 10000)
+        self._show_message("" if status == "done" else message)
+        self.refresh()
+
+    def _remove_screenshot(self, finding_id):
+        self.db.delete_screenshot(finding_id)
+        self.refresh()
+
     def open_scan(self, scan_id):
         self.scan_id = scan_id
         self.issues.details.issue_id = None
@@ -294,7 +333,7 @@ class Window(QMainWindow):
     def export_report(self, path):
         write = report.to_json if path.suffix.lower() == ".json" else report.to_html
         text = write(self.db.scan(self.scan_id), self.db.findings(self.scan_id), self.db.technologies(self.scan_id),
-                     self.db.pages(self.scan_id))
+                     self.db.pages(self.scan_id), self.db.screenshots(self.scan_id))
         try:
             path.write_text(text, encoding="utf-8")
         except OSError as error:
@@ -308,7 +347,8 @@ class Window(QMainWindow):
         self.overview.load(scan, findings, self.db.technologies(self.scan_id) if scan else [],
                            self.db.pages(self.scan_id) if scan else [])
         # A report made mid-scan would look complete when it is not.
-        self.issues.load(findings, bool(self.runner.current), bool(scan) and not self.runner.current)
+        self.issues.load(findings, bool(self.runner.current),
+                         bool(scan) and not self.runner.current and not self.retake)
 
     def _sync(self):
         running = bool(self.runner.current)
@@ -318,4 +358,6 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         self.runner.cancel_all()
+        if self.retake:
+            self.retake.stop()
         event.accept()

@@ -15,6 +15,7 @@ def window(tmp_path):
     app.setStyle("Fusion")
     window = Window(Database(":memory:"), QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat))
     window.preferences.rate.setValue(100)
+    window.preferences.screenshots.setChecked(False)  # slow, so only the test that needs them turns them on
     window.show()
     yield window
     window.close()
@@ -79,6 +80,37 @@ def test_stop(window, serve):
     assert window.overview.status.text() == "Stopped."
     assert window.db.scan(window.scan_id)["status"] == "stopped"
     wait_for(lambda: "Stopped early" in window.overview.subtitle.text())
+
+
+def test_screenshots(window, serve, tmp_path):
+    window.preferences.screenshots.setChecked(True)
+    window.preferences.pages.setValue(1)
+    scan(window, serve(Strict))
+    details, images = window.issues.details, window.db.screenshots(window.scan_id)
+    assert len(images) == window.issues.model.rowCount() > 0
+    window.issues.table.selectRow(0)
+    assert details.take.text() == "Retake" and not details.image.isNull()
+    window.export_report(tmp_path / "r.html")
+    window.export_report(tmp_path / "r.json")
+    assert (tmp_path / "r.html").read_text().count("data:image/png;base64,") == len(images)
+    assert (tmp_path / "r.json").read_text().count('"screenshot"') == len(images)
+
+    details.remove.click()
+    assert details.image.isNull() and len(window.db.screenshots(window.scan_id)) == len(images) - 1
+    window.authorised.setChecked(False)
+    details.take.click()
+    assert "authorisation" in window.message.text() and not window.retake
+    window.authorised.setChecked(True)
+    details.take.click()
+    assert not details.take.isEnabled() and not window.issues.export.isEnabled()
+    wait_for(lambda: not window.retake)
+    assert not details.image.isNull() and not window.message.text()
+    assert window.db.scan(window.scan_id)["status"] == "done"
+    window.url.setText("http://other.example/")
+    details.take.click()
+    assert "different site" in window.message.text()
+    window.db.delete_scan(window.scan_id)
+    assert not window.db.db.execute("SELECT COUNT(*) FROM screenshots").fetchone()[0]
 
 
 def test_folders(window, monkeypatch):

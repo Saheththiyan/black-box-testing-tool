@@ -1,6 +1,7 @@
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QAbstractItemView, QComboBox, QHeaderView, QLineEdit, QSplitter, QTableView, QVBoxLayout
+from PySide6.QtGui import QGuiApplication, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHeaderView, QLineEdit, QSplitter, QTableView,
+                               QVBoxLayout)
 
 from ..scoring import SEVERITIES, score_vector, version_of
 from .widgets import Badge, BadgeDelegate, Card, Page, button, label, row, scrolling, text_box
@@ -68,8 +69,10 @@ class IssueFilter(QSortFilterProxyModel):
 class IssuesPage(Page):
     vector_changed = Signal(int, str)
     export_clicked = Signal()
+    screenshot_wanted = Signal(int)
+    screenshot_removed = Signal(int)
 
-    def __init__(self):
+    def __init__(self, screenshot_of):
         super().__init__("Issues")
         self.model, self.filter = IssueModel(), IssueFilter()
         self.filter.setSourceModel(self.model)
@@ -117,8 +120,10 @@ class IssuesPage(Page):
         header.setMinimumSectionSize(60)
         self.table.selectionModel().currentRowChanged.connect(lambda current, _: self._show(current))
 
-        self.details = Details()
+        self.details = Details(screenshot_of)
         self.details.vector_changed.connect(self.vector_changed)
+        self.details.screenshot_wanted.connect(self.screenshot_wanted)
+        self.details.screenshot_removed.connect(self.screenshot_removed)
         self.detail_area = scrolling(self.details)
         splitter = QSplitter()
         splitter.addWidget(self.table)
@@ -132,6 +137,7 @@ class IssuesPage(Page):
 
     def load(self, rows, running=False, exportable=False):
         self.export.setEnabled(exportable)
+        self.details.take.setEnabled(exportable)
         selected = self.details.issue_id
         self.running = running
         self.model.load(rows)
@@ -182,9 +188,12 @@ class IssuesPage(Page):
 
 class Details(Card):
     vector_changed = Signal(int, str)
+    screenshot_wanted = Signal(int)
+    screenshot_removed = Signal(int)
 
-    def __init__(self):
+    def __init__(self, screenshot_of):
         super().__init__()
+        self.screenshot_of = screenshot_of
         self.issue_id = None
         self.badge, self.title = Badge(), label(name="cardTitle", wrap=True)
         self.meta = label(name="muted", wrap=True)
@@ -208,6 +217,14 @@ class Details(Card):
         self.box.addSpacing(6)
         self.box.addLayout(row(label("Evidence", "cardTitle"), None, copy))
         self.box.addWidget(self.evidence, 1)
+        self.shot = label(name="muted", wrap=True)
+        self.view = button("View", self._view, tip="Show the screenshot at full size")
+        self.take = button("Take", lambda: self.screenshot_wanted.emit(self.issue_id),
+                           tip="Opens the page again and takes a new screenshot")
+        self.remove = button("Remove", lambda: self.screenshot_removed.emit(self.issue_id),
+                             tip="Remove the screenshot from this issue and from reports")
+        self.box.addLayout(row(label("Screenshot", "cardTitle"), None, self.view, self.take, self.remove))
+        self.box.addWidget(self.shot)
         self.box.addWidget(label("How to fix", "cardTitle"))
         self.box.addWidget(self.fix)
         self.box.addSpacing(6)
@@ -228,6 +245,18 @@ class Details(Card):
         if issue["evidence"] != self.evidence.toPlainText():
             self.evidence.setPlainText(issue["evidence"])
         self.issue_id = issue["id"]
+        self.image = QPixmap()
+        self.image.loadFromData(self.screenshot_of(issue["id"]) or b"")
+        taken = not self.image.isNull()
+        if taken:
+            self.shot.setPixmap(self.image.scaled(360, 240, Qt.AspectRatioMode.KeepAspectRatio,
+                                                  Qt.TransformationMode.SmoothTransformation))
+        else:
+            self.shot.setText("None yet. It is taken at the end of a scan.")
+        self.shot.setAccessibleName("Screenshot of the evidence" if taken else "")
+        self.take.setText("Retake" if taken else "Take")
+        self.view.setEnabled(taken)
+        self.remove.setEnabled(taken)
         self.badge.set_severity(issue["severity"], f"{issue['severity']}  {issue['score']:.1f}"
                                 if issue["score"] else issue["severity"])
         self.title.setText(issue["title"])
@@ -235,6 +264,17 @@ class Details(Card):
         parts = [issue["confidence"], issue["category"], issue["cwe"], f"Found by {issue['source']}"]
         self.meta.setText("  ·  ".join(part for part in parts if part))
         self.fix.setText(issue["fix"] or "No fix recorded for this issue.")
+
+    def _view(self):
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle("Screenshot")
+        picture = label()
+        picture.setPixmap(self.image)
+        picture.setAccessibleName("Screenshot of the evidence")
+        QVBoxLayout(dialog).addWidget(scrolling(picture))
+        dialog.resize(1340, 860)
+        dialog.open()
 
     def _preview(self):
         vector = self.vector.text().strip()

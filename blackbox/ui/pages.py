@@ -1,7 +1,7 @@
 """Overview, History and Settings."""
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
-                               QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout,
+                               QHeaderView, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QProgressBar, QSpinBox, QStyle, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
                                QVBoxLayout)
 
@@ -272,6 +272,9 @@ class SettingsPage(Page):
         form.addRow("Request limit", self.rate)
         self.pages = QSpinBox(minimum=1, maximum=100, value=int(settings.value("pages", 30)))
         form.addRow("Pages per scan", self.pages)
+        self.screenshots = QCheckBox("Take a screenshot of each issue as evidence")
+        self.screenshots.setChecked(settings.value("screenshots", True, type=bool))
+        form.addRow("Screenshots", self.screenshots)
         self.nvd_key = QLineEdit(settings.value("nvd_key", ""), placeholderText="Optional")
         self.nvd_key.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow("NVD API key", self.nvd_key)
@@ -284,7 +287,7 @@ class SettingsPage(Page):
                                  "muted", wrap=True))
         self.box.addWidget(card)
         data = Card("Your data")
-        where = label(f"Scans are stored only on this computer, in {DATA_DIR}. "
+        where = label(f"Scans and screenshots are stored only on this computer, in {DATA_DIR}. "
                       "Pasted cookies and login headers are never saved. Version checks send only product names and "
                       "versions to endoflife.date and the NVD. This product uses the NVD API but is not endorsed or "
                       "certified by the NVD.", "muted", wrap=True)
@@ -295,11 +298,13 @@ class SettingsPage(Page):
         self.theme.currentIndexChanged.connect(self._save)
         self.rate.valueChanged.connect(self._save)
         self.pages.valueChanged.connect(self._save)
+        self.screenshots.toggled.connect(self._save)
         self.nvd_key.editingFinished.connect(self._save)
 
     def _save(self):
         self.settings.setValue("theme", self.theme.currentData())
         self.settings.setValue("rate", self.rate.value())
         self.settings.setValue("pages", self.pages.value())
+        self.settings.setValue("screenshots", self.screenshots.isChecked())
         self.settings.setValue("nvd_key", self.nvd_key.text().strip())
         self.changed.emit()

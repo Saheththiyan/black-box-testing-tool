@@ -1,5 +1,6 @@
 """Exports one scan as a printable HTML page or as JSON."""
 import json
+from base64 import b64encode
 from html import escape
 
 from .scoring import SEVERITIES, version_of
@@ -13,17 +14,20 @@ h1 { font-size: 26px; margin-bottom: 4px; } h2 { font-size: 19px; margin-top: 36
 .issue { border: 1px solid #d9e0dd; border-radius: 10px; padding: 16px 18px; margin: 14px 0; }
 .issue p { margin: 8px 0; } .issue h3 { margin-top: 8px; break-after: avoid; }
 pre { background: #f4f6f5; border-radius: 7px; padding: 10px 12px; white-space: pre-wrap; font-size: 13px; }
+.shot { display: block; max-width: 100%; border: 1px solid #d9e0dd; border-radius: 7px; margin: 10px 0; }
 @media print { body { margin: 0; max-width: none; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 """
 
 
-def to_json(scan, findings, technologies, pages):
+def to_json(scan, findings, technologies, pages, screenshots={}):
     skip = ("id", "scan_id")
     return json.dumps({
         "target": scan["url"], "started": scan["authorised_at"], "status": scan["status"],
         "technologies": [{k: t[k] for k in t.keys() if k not in skip} for t in technologies],
         "pages": pages,
-        "issues": [{k: f[k] for k in f.keys() if k not in skip} for f in findings],
+        "issues": [{k: f[k] for k in f.keys() if k not in skip}
+                   | ({"screenshot": b64encode(screenshots[f["id"]]).decode()} if f["id"] in screenshots else {})
+                   for f in findings],
     }, indent=2, ensure_ascii=False)
 
 
@@ -32,18 +36,21 @@ def _badge(severity, text):
     return f'<span class="badge" style="background:{background};color:{color}">{escape(text)}</span>'
 
 
-def _issue(f):
+def _issue(f, image):
     score = f"{f['severity']} {f['score']:.1f}" if f["score"] else f["severity"]
     param = f"<br>Item: {escape(f['param'])}" if f["param"] else ""
     meta = " · ".join(escape(x) for x in (f["confidence"], f["category"], f["cwe"], f"Found by {f['source']}") if x)
     vector = (f"<p class=muted>CVSS {version_of(f['vector'])}: <code>{escape(f['vector'])}</code></p>"
               if f["vector"] else "")
+    shot = (f'<img class=shot alt="Screenshot of the evidence" src="data:image/png;base64,{b64encode(image).decode()}">'
+            if image else "")
     return (f"<section class=issue>{_badge(f['severity'], score)}<h3>{escape(f['title'])}</h3>"
             f"<p class=url>{escape(f['url'])}{param}</p><p class=muted>{meta}</p>"
-            f"<pre>{escape(f['evidence'])}</pre><p><strong>How to fix:</strong> {escape(f['fix'])}</p>{vector}</section>")
+            f"<pre>{escape(f['evidence'])}</pre>{shot}"
+            f"<p><strong>How to fix:</strong> {escape(f['fix'])}</p>{vector}</section>")
 
 
-def to_html(scan, findings, technologies, pages):
+def to_html(scan, findings, technologies, pages, screenshots={}):
     """Everything from the scanned site is escaped, and its URLs are shown as text rather than links."""
     counts = " ".join(_badge(s, f"{s} {sum(f['severity'] == s for f in findings)}") for s in SEVERITIES)
     tech = "".join(f"<li>{escape(t['name'])} {escape(t['version'])}</li>" for t in technologies)
@@ -51,7 +58,7 @@ def to_html(scan, findings, technologies, pages):
                   if scan["status"] in ("stopped", "failed") else "")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Security report: {escape(scan['url'])}</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <style>{STYLE}</style></head><body>
 <h1>Security report</h1>
 <p class="muted url">{escape(scan['url'])} · scan started {escape(scan['authorised_at'])}</p>
@@ -61,6 +68,6 @@ list does not mean the site is secure. Items marked Unconfirmed need checking by
 <h2>Technologies</h2>{f'<ul>{tech}</ul>' if tech else '<p>None identified.</p>'}
 <h2>Pages checked</h2><details open><summary>{len(pages)} pages</summary><ul class="url">{''.join(
     f"<li>{escape(url)}</li>" for url in pages)}</ul></details>
-<h2>Issues</h2>{''.join(map(_issue, findings)) or '<p>No issues detected.</p>'}
+<h2>Issues</h2>{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}
 </body></html>
 """

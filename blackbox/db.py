@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS findings (
     kind TEXT, title TEXT, category TEXT, url TEXT, param TEXT, evidence TEXT, confidence TEXT,
     cwe TEXT, fix TEXT, vector TEXT, score REAL, severity TEXT, source TEXT,
     UNIQUE (scan_id, kind, url, param));
+CREATE TABLE IF NOT EXISTS screenshots (
+    finding_id INTEGER PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE, image BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS pages (
     scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE, url TEXT, UNIQUE (scan_id, url));
 CREATE TABLE IF NOT EXISTS technologies (
@@ -45,6 +47,7 @@ class Database:
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.execute("PRAGMA secure_delete = ON")  # a removed screenshot must not linger in the file
         self.db.executescript(SCHEMA)
         self._upgrade()
 
@@ -155,6 +158,22 @@ class Database:
     def findings(self, scan_id):
         return self.db.execute("SELECT * FROM findings WHERE scan_id = ? ORDER BY score DESC, title, url",
                                (scan_id,)).fetchall()
+
+    def add_screenshot(self, scan_id, finding, image):
+        self.db.execute("INSERT OR REPLACE INTO screenshots SELECT id, ? FROM findings "
+                        "WHERE scan_id = ? AND kind = ? AND url = ? AND param = ?",
+                        (image, scan_id, finding.kind, finding.url, finding.param))
+
+    def screenshot(self, finding_id):
+        row = self.db.execute("SELECT image FROM screenshots WHERE finding_id = ?", (finding_id,)).fetchone()
+        return row and row["image"]
+
+    def screenshots(self, scan_id):
+        return dict(self.db.execute("SELECT finding_id, image FROM screenshots JOIN findings f ON f.id = finding_id "
+                                    "WHERE scan_id = ?", (scan_id,)).fetchall())
+
+    def delete_screenshot(self, finding_id):
+        self.db.execute("DELETE FROM screenshots WHERE finding_id = ?", (finding_id,))
 
     def set_vector(self, finding_id, vector):
         score, severity = score_vector(vector)
