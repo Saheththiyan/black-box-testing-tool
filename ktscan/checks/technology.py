@@ -58,8 +58,9 @@ def _script_versions(ctx):
 def versions(ctx):
     """Check each detected version for end of support and known CVEs."""
     known = [tech for tech in ctx.technologies if tech[1]]
-    if not known:
-        return ctx.log("No version numbers were visible, so there is nothing to look up.")
+    if hidden := [name for name, version, _ in ctx.technologies if not version]:
+        ctx.gap(f"No version was visible for {', '.join(hidden)}, so known vulnerabilities were not looked up.")
     for name, version, cpe in known:
         for finding in ctx.lookup.assess(name, version, cpe, ctx.target.origin + "/", ctx.source):
             ctx.add(finding)
+    ctx.gaps += ctx.lookup.missed

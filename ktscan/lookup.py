@@ -58,6 +58,7 @@ class Lookup:
 
     def __init__(self, nvd_key="", stop=None, log=lambda text: None):
         self.key, self.stop, self.log = nvd_key, stop or threading.Event(), log
+        self.missed = []  # what could not be looked up
 
     # Fetching
 
@@ -103,6 +104,10 @@ class Lookup:
 
     # Judging
 
+    def _miss(self, text):
+        self.log(text)
+        self.missed.append(text)
+
     def assess(self, name, version, cpe, url, source):
         """Yield findings for one detected product. Network trouble is logged, not raised."""
         version = clean_version(version)
@@ -114,15 +119,15 @@ class Lookup:
         try:
             yield from self._support(name, version, cpe, param, url, source)
         except (requests.RequestException, KeyError, ValueError) as error:
-            self.log(f"Could not check support dates for {name}: {error}")
+            self._miss(f"Could not check support dates for {name}: {error}")
         if not cpe:
-            return self.log(f"{name} {version}: no entry in the CVE database's product list, so CVEs were not checked.")
+            return self._miss(f"{name} {version}: no entry in the CVE database's product list, so CVEs were not checked.")
         if "." not in version:
-            return self.log(f"{name} {version}: the exact version is not known, so CVEs were not checked.")
+            return self._miss(f"{name} {version}: the exact version is not known, so CVEs were not checked.")
         try:
             cves = self._cves(cpe)
         except (requests.RequestException, KeyError, ValueError) as error:
-            return self.log(f"Could not check CVEs for {name} {version}: {error}")
+            return self._miss(f"Could not check CVEs for {name} {version}: {error}")
         self.log(f"{name} {version}: {len(cves)} known CVEs.")
         if not cves:
             return

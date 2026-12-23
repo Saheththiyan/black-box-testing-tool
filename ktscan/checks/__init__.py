@@ -28,6 +28,7 @@ class Context:
         self.lookup = lookup or Lookup(log=on_log)
         self.technologies = []  # (name, version, cpe)
         self.skipped = {}  # reason: {"count": how many addresses, "urls": the first of them}
+        self.gaps = []  # what a check could not look at
         self.forms = set()
         self.access = []  # for each page, how it looks without the login (see _Crawl._access)
         self._scripts = {}
@@ -39,6 +40,11 @@ class Context:
     @cached_property
     def pages(self):
         return crawl.crawl(self, self.max_pages)
+
+    def gap(self, text):
+        """Log something that a check could not look at, and remember it for the report."""
+        self.log(text)
+        self.gaps.append(self.client.session.redact(text))
 
     def skip(self, reason, url):
         """Remember an address that was not checked, for the coverage section of the report."""
@@ -62,9 +68,9 @@ class Context:
             every |= dict.fromkeys(urljoin(page.url, link) for link in links)
         urls = [url for url in every if self.client.in_scope(url)]
         if len(every) > len(urls):
-            self.log(f"{len(every) - len(urls)} script(s) on other hosts were not read.")
+            self.gap(f"{len(every) - len(urls)} script(s) on other hosts were not read.")
         if len(urls) > MAX_SCRIPTS:
-            self.log(f"Only the first {MAX_SCRIPTS} of {len(urls)} scripts were read.")
+            self.gap(f"Only the first {MAX_SCRIPTS} of {len(urls)} scripts were read.")
         return [(url, text) for url in urls[:MAX_SCRIPTS] if (text := self.read_script(url)) is not None]
 
     def read_script(self, url):
@@ -75,9 +81,10 @@ class Context:
                 response = self.client.get(url)
             except (requests.RequestException, OutOfScope):
                 self.log(f"Could not read {self.client.session.redact(url)}")
+                self.skip(crawl.NO_ANSWER, url)
                 return None
             if len(response.content) >= MAX_BODY:
-                self.log(f"Only the first {MAX_BODY // 1024 // 1024} MB of {self.client.session.redact(url)} was read.")
+                self.gap(f"Only the first {MAX_BODY // 1024 // 1024} MB of {self.client.session.redact(url)} was read.")
             if response.status_code == 200:
                 response.encoding = "utf-8"  # what browsers assume in practice; guessing is slow on large files
                 self._scripts[url] = response.text

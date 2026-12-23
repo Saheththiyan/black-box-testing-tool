@@ -33,3 +33,17 @@ def test_cves_are_a_table_with_links():
     assert page.count("<tr><td>") == 2 and "Bad &lt;b&gt;flaw&lt;/b&gt;" in page
     assert 'href="https://nvd.nist.gov/vuln/detail/CVE-2021-41773"' in page
     assert "<p>X 1.0 was detected, see below.</p>" in page and "&lt;CVE number&gt;" not in page
+
+
+def test_coverage_says_what_was_not_checked():
+    db = Database(":memory:")
+    scan_id = db.new_scan("https://a.example/")
+    assert "Not recorded for this scan" in to_html(db.scan(scan_id), [], [], [])
+    db.set_coverage(scan_id, {
+        "login": False, "checks": {"Cookies": "Done", "Encryption": "Could not finish: <b>"}, "gaps": ["No version"],
+        "skipped": {"Over the page limit": {"count": 3, "urls": ["https://a.example/<i>"]}}, "forms": ["x", "y"]})
+    page = to_html(db.scan(scan_id), [], [], [])
+    for text in ("<p>Cookies</p>", "Encryption: Could not finish: &lt;b&gt;", "No version", "Over the page limit: 3",
+                 "a.example/&lt;i&gt;", "…and 2 more", "2 form(s)", "was not logged in", "Needs testing by hand"):
+        assert text in page, text
+    assert json.loads(to_json(db.scan(scan_id), [], [], []))["coverage"]["login"] is False

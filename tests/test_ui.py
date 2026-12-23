@@ -80,6 +80,7 @@ def test_stop(window, serve):
     wait_for(lambda: not window.runner.current)
     assert window.overview.status.text() == "Stopped."
     assert window.db.scan(window.scan_id)["status"] == "stopped"
+    assert '"Encryption": "Not reached"' in window.db.scan(window.scan_id)["coverage"]
     wait_for(lambda: "Stopped early" in window.overview.subtitle.text())
 
 
@@ -190,7 +191,10 @@ def test_export(window, serve, tmp_path):
     assert window.issues.export.isEnabled()
     window.export_report(tmp_path / "r.html")
     window.export_report(tmp_path / "r.json")
-    assert "Environment file is exposed" in (tmp_path / "r.html").read_text()
+    html = (tmp_path / "r.html").read_text()
+    assert "Environment file is exposed" in html
+    # Lookups are offline in tests, and the report must say so.
+    assert "Encryption, Technologies" in html and "Could not check CVEs for jQuery 3.4.1" in html
     assert (tmp_path / "r.json").read_text().startswith("{")
     window.export_report(tmp_path / "missing" / "r.html")
     assert "Could not save" in window.message.text()

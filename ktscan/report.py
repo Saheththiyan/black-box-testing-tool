@@ -16,6 +16,7 @@ h1 { font-size: 26px; margin-bottom: 4px; } h2 { font-size: 19px; margin-top: 36
 .issue { border: 1px solid #d9e0dd; border-radius: 10px; padding: 16px 18px; margin: 14px 0; }
 .issue p { margin: 8px 0; } .issue h3 { margin-top: 8px; break-after: avoid; }
 pre { background: #f4f6f5; border-radius: 7px; padding: 10px 12px; white-space: pre-wrap; font-size: 13px; }
+h2 ~ h3 { margin-top: 16px; }
 .shot { display: block; max-width: 100%; border: 1px solid #d9e0dd; border-radius: 7px; margin: 10px 0; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; } tr { break-inside: avoid; }
 th, td { border-bottom: 1px solid #d9e0dd; padding: 7px 10px 7px 0; text-align: left; vertical-align: top; }
@@ -30,6 +31,7 @@ def to_json(scan, findings, technologies, pages, screenshots={}):
         "target": scan["url"], "started": scan["authorised_at"], "status": scan["status"],
         "technologies": [{k: t[k] for k in t.keys() if k not in skip} for t in technologies],
         "pages": [dict(page) for page in pages],
+        "coverage": json.loads(scan["coverage"] or "null"),
         "issues": [{k: f[k] for k in f.keys() if k not in skip}
                    | ({"screenshot": b64encode(screenshots[f["id"]]).decode()} if f["id"] in screenshots else {})
                    for f in findings],
@@ -81,6 +83,41 @@ def _pages(pages):
                    for name, urls in sorted(groups.items()))
 
 
+MANUAL = [
+    "Whether one user can open or change another user's data, and whether a normal user can reach admin features.",
+    "Whether the steps of a process can be skipped, repeated or changed, such as prices, limits and approvals.",
+    "Login protection: password rules, lockout after wrong passwords, password reset and logging out.",
+    "File uploads, emails, payments, and anything the site does after a form is sent.",
+]
+
+
+def _list(items, more=0):
+    return ("<ul class=url>" + "".join(f"<li>{escape(item)}</li>" for item in items)
+            + (f"<li>…and {more} more</li>" if more > 0 else "") + "</ul>")
+
+
+def _coverage(scan):
+    """What was checked and what was not, so that a short list of issues is not mistaken for a clean site."""
+    manual = f"<h3>Needs testing by hand</h3><p>No automated scan can judge these:</p>{_list(MANUAL)}"
+    if not scan["coverage"]:
+        return f"<p>Not recorded for this scan.</p>{manual}"
+    coverage = json.loads(scan["coverage"])
+    done = [name for name, result in coverage["checks"].items() if result == "Done"]
+    missed = [f"{name}: {result}" for name, result in coverage["checks"].items() if result != "Done"]
+    missed += coverage["gaps"]
+    if not coverage["login"]:
+        missed.append("Pages behind a login. This scan was not logged in.")
+    if coverage["forms"]:
+        missed.append(f"{len(coverage['forms'])} form(s) were found but never sent, so how the site handles what "
+                      "people type was not tested.")
+    skipped = "".join(f"<details><summary>{escape(reason)}: {entry['count']}</summary>"
+                      f"{_list(entry['urls'], entry['count'] - len(entry['urls']))}</details>"
+                      for reason, entry in coverage["skipped"].items())
+    return (f"<h3>Checked</h3><p>{escape(', '.join(done)) or 'Nothing.'}</p>"
+            f"<h3>Not checked</h3>{_list(missed) if missed else ''}"
+            + (f"<p>Addresses that were not checked:</p>{skipped}" if skipped else "") + manual)
+
+
 def to_html(scan, findings, technologies, pages, screenshots={}):
     """Everything from the scanned site is escaped, and its URLs are shown as text rather than links."""
     counts = " ".join(_badge(s, f"{s} {sum(f['severity'] == s for f in findings)}") for s in SEVERITIES)
@@ -98,6 +135,7 @@ def to_html(scan, findings, technologies, pages, screenshots={}):
 list does not mean the site is secure. Items marked Unconfirmed need checking by hand.</p>
 <h2>Technologies</h2>{f'<ul>{tech}</ul>' if tech else '<p>None identified.</p>'}
 <h2>Pages checked</h2>{_pages(pages)}
+<h2>Coverage</h2>{_coverage(scan)}
 <h2>Issues</h2>{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}
 </body></html>
 """

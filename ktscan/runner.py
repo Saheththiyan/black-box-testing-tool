@@ -15,6 +15,7 @@ class Job(QObject):
     finding = Signal(object)
     technology = Signal(str, str, str, str)  # name, version, cpe, source
     page = Signal(str, str)  # address, and how it looks without the login (see _Crawl._access)
+    coverage = Signal(object)  # what was checked and what was not, for the report
     screenshot = Signal(object, object)  # finding and PNG bytes
     progress = Signal(int, int, str)
     finished = Signal(str, str)  # status (done, failed, stopped) and a message for the user
@@ -90,6 +91,14 @@ class ChecksJob(ThreadJob):
             self.finding.emit(finding)
         ctx = Context(self.client, add, self.log.emit, self.technology.emit, self.lookup,
                       self.page.emit, self.max_pages)
+        checks = {label: "Not reached" for label, _ in CHECKS}
+        try:
+            return self._run_checks(ctx, found, checks)
+        finally:  # a scan that was stopped needs this most
+            self.coverage.emit({"login": bool(self.client.session), "checks": checks, "skipped": ctx.skipped,
+                                "gaps": list(dict.fromkeys(ctx.gaps)), "forms": sorted(ctx.forms)})
+
+    def _run_checks(self, ctx, found, checks):
         session = self.client.session
         self.progress.emit(0, len(CHECKS), "Connecting")
         try:
@@ -105,7 +114,9 @@ class ChecksJob(ThreadJob):
             self.log.emit(f"{label}…")
             try:
                 check(ctx)
+                checks[label] = "Done"
             except (requests.RequestException, OutOfScope, OSError) as error:
+                checks[label] = f"Could not finish: {session.redact(str(error))[:200]}"
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
         message = self._session_after(ctx, home)
         if self.take_screenshots:

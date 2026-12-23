@@ -5,6 +5,8 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup, Comment
 
+from . import crawl
+
 BANNERS = ("Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator", "X-Drupal-Cache",
            "X-Runtime", "Via")
 TRACE_RE = re.compile(
@@ -93,6 +95,7 @@ def directory_listing(ctx):
             response = ctx.client.get(url)
         except requests.RequestException:  # such as another port that does not answer
             ctx.log(f"Could not read {ctx.client.session.redact(url)}")
+            ctx.skip(crawl.NO_ANSWER, url)
             continue
         if response.status_code == 200 and LISTING_RE.search(response.text):
             ctx.report("listing", response.url, response.text[:600])

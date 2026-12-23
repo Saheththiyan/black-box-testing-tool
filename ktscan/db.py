@@ -1,4 +1,5 @@
 """SQLite storage. Lives outside the repo so scan data is never committed."""
+import json
 import os
 import sqlite3
 import uuid
@@ -33,6 +34,7 @@ SCAN_COLUMNS = {
     "uid": "TEXT",
     "status": "TEXT NOT NULL DEFAULT ''",
     "folder_id": "INTEGER REFERENCES folders(id)",
+    "coverage": "TEXT NOT NULL DEFAULT ''",  # JSON, as ChecksJob builds it; empty in scans made before it existed
 }
 PAGE_COLUMNS = {"access": "TEXT NOT NULL DEFAULT ''"}
 # How a page looks to a visitor who is not logged in. Empty means the scan had no login.
@@ -77,6 +79,9 @@ class Database:
 
     def set_status(self, scan_id, status):
         self.db.execute("UPDATE scans SET status = ? WHERE id = ?", (status, scan_id))
+
+    def set_coverage(self, scan_id, coverage):
+        self.db.execute("UPDATE scans SET coverage = ? WHERE id = ?", (json.dumps(coverage), scan_id))
 
     def scans(self):
         return self.db.execute("""

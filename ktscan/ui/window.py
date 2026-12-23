@@ -225,6 +225,7 @@ class Window(QMainWindow):
         job.technology.connect(lambda *tech: self._store(self.db.add_technology, job.scan_id, *tech))
         job.page.connect(lambda *page: self._store(self.db.add_page, job.scan_id, *page))
         job.screenshot.connect(lambda finding, image: self._store(self.db.add_screenshot, job.scan_id, finding, image))
+        job.coverage.connect(lambda coverage: self._store(self.db.set_coverage, job.scan_id, coverage))
         job.finished.connect(lambda status, _: self._job_finished(job.scan_id, status))
         self.runner.submit(job)
 

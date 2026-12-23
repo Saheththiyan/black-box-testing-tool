@@ -46,7 +46,7 @@ def encryption(ctx):
         except (ssl.SSLError, OSError, ValueError) as error:
             reason = getattr(error, "reason", "") or ""
             if "NO_PROTOCOLS_AVAILABLE" in reason or isinstance(error, ValueError):
-                ctx.log(f"{name} could not be tested: this machine's OpenSSL does not support it.")
+                ctx.gap(f"{name} could not be tested: this machine's OpenSSL does not support it.")
             continue
         ctx.report("tls-old", ctx.target.origin + "/", f"The server completed a {name} handshake.", param=name)
 
