@@ -18,6 +18,8 @@ Then type `ktscan` in any terminal, or start KTScan from the applications menu.
 
 The installer shows what it will do and asks first. Run the same command again to update; your scans and settings are kept. To remove the app, run `~/.local/share/ktscan/app/install.sh --uninstall`. Run `install.sh` as your normal user, without `sudo`.
 
+It also asks whether to install the optional [extra tools](#extra-tools-optional). To include them without being asked, end the command with `| bash -s -- --tools`.
+
 If you used this tool under its old name, Black Box Testing Tool, close it first. The installer moves your scans and settings over.
 
 It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are not supported.
@@ -62,6 +64,29 @@ Tick **Deep scan** to also run [OWASP ZAP](https://www.zaproxy.org/), which send
 - Install it first: `sudo apt install zaproxy`. KTScan tells you if it is missing.
 - Its findings have written evidence but no screenshot. They are marked **Found by OWASP ZAP** and, like all automated results, should be confirmed by hand.
 
+## Extra tools (optional)
+
+The **Tools** page runs well-known command-line tools against the open scan and adds what they find to it. None of them runs by itself.
+
+| Tool | What it does |
+| --- | --- |
+| **Port scan** | [RustScan](https://github.com/RustScan/RustScan) finds open ports and [nmap](https://nmap.org) names the software behind them, which is then checked for known CVEs. Without RustScan, nmap does both. |
+| **[ffuf](https://github.com/ffuf/ffuf)** and **[dirb](https://www.kali.org/tools/dirb/)** | Guess the names of files and folders from a wordlist. |
+| **[nuclei](https://github.com/projectdiscovery/nuclei)** | Tests for thousands of known flaws with templates from its community. |
+
+1. Scan a site, or open one of its scans from **History**, and tick **I am authorised to test this**.
+2. Open **Tools**, change the settings if you want, and check the command that is shown. KTScan remembers the settings, and **Restore defaults** resets them.
+3. Press **Run** and confirm the target. **Stop** ends the tool and keeps what it found.
+
+- **They are louder than a normal scan.** Run them only if your permission covers it. nuclei sends real, though harmless, attack strings.
+- They stay on the host of the scan. ffuf, dirb and nuclei obey the request limit from **Settings**; the port scan has its own speed. If a site is behind a CDN, a port scan reaches the CDN's servers.
+- **More flags** accepts only flags that cannot change the target, write files or lift the limits.
+- **Wordlists:** choose one from `/usr/share/wordlists`, `/usr/share/dirb` or `/usr/share/seclists` (`sudo apt install seclists`, about 1.9 GB), or your own. Words that could log out or delete something are left out.
+- KTScan requests each address that ffuf or dirb finds again, and leaves it out if a made-up address gets the same answer.
+- nuclei runs without its callback server, and without templates that change data, guess passwords, overload the server or contact other sites. Its templates are downloaded once, from GitHub; press **Update templates** to refresh them.
+- In a logged-in scan, ffuf and nuclei use the login. dirb always runs logged out, because it can take a login only on its command line, where other users of the computer could see it.
+- Ubuntu does not package RustScan and nuclei. KTScan shows which tools are missing and how to install them.
+
 ## Screenshots
 
 KTScan opens the site in a real Chromium or Chrome window on an invisible screen and takes a picture of the whole window, with the time below it.
@@ -79,7 +104,7 @@ Pages load content from other sites, such as fonts and scripts, as they would fo
 
 ## Privacy
 
-There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. Scans and screenshots are stored only on your computer, in `~/.local/share/ktscan`.
+There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. The templates of nuclei come from GitHub. Scans and screenshots are stored only on your computer, in `~/.local/share/ktscan`.
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 

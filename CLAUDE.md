@@ -25,7 +25,7 @@ export KTSCAN_HUB_DEV=1                                          # to try it wit
 .venv-hub/bin/python server/manage.py runserver
 ```
 
-`./install.sh` builds a venv in `~/.local/share/ktscan/venv` (asks first; `--yes` skips the prompt, `--uninstall` removes it) and links `/usr/local/bin/ktscan` to `run.sh`, which runs that venv. Users install with `curl … | bash`: the script then has no repository around it, so it downloads the tip of `main` into `~/.local/share/ktscan/app`. **Every push to `main` is what users get.** It also carries over data from the app's old name, `black-box-testing-tool`. CI (`.github/workflows/`) runs the real installer then pytest in a `kalilinux/kali-rolling` container. Dependencies in `requirements.txt` are pinned exactly.
+`./install.sh` builds a venv in `~/.local/share/ktscan/venv` (asks first; `--yes` skips the prompt but not the separate one for the optional tools, `--tools` includes those, `--uninstall` removes it) and links `/usr/local/bin/ktscan` to `run.sh`, which runs that venv. Users install with `curl … | bash`: the script then has no repository around it, so it downloads the tip of `main` into `~/.local/share/ktscan/app`. **Every push to `main` is what users get.** It also carries over data from the app's old name, `black-box-testing-tool`. CI (`.github/workflows/`) runs the real installer then pytest in a `kalilinux/kali-rolling` container. Dependencies in `requirements.txt` are pinned exactly.
 
 ## Architecture
 
@@ -42,6 +42,7 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
   - Screenshots deliberately show secrets the site exposes, because the client must see them, but never the tester's own login.
 - **`report.py`**: HTML/JSON export, with screenshots embedded. Each report ends with a coverage section built from the `coverage` the job emits: what was checked, what was skipped (`ctx.skipped`, with reasons from `crawl.py`) and `ctx.gaps`, and a fixed "test by hand" list.
 - **`zap.py`**: the optional deep scan (off by default, needs the `zaproxy` package and a per-scan confirmation in the UI). It launches OWASP ZAP as a daemon and drives it over its API to send active attacks and submit forms, then turns ZAP's alerts into `zap-<pluginId>` findings (built directly, not via `issues.make`, so these kinds are not in `RULES`). ZAP sends its own requests, so the scope lock, rate limit and skip-list are re-applied inside ZAP in `_prepare`. Failure is logged, never raised, so the normal results still stand. Findings redact the session like every other check.
+- **`tools.py`**: the optional extra tools (port scan with RustScan and nmap, ffuf, dirb, nuclei), run one at a time by `ToolJob` from the Tools page (`ui/tools_page.py`) and added to the scan that was open. No Qt. They send their own requests, so `commands` sets the scope and rate for each tool, `parse_flags` accepts only the flags in `TOOLS`, `read_words` drops risky words, and `stays_on_site` picks the nuclei templates, because nuclei itself lets a template contact other hosts. `_execute` starts a tool with an empty environment and ends it on Stop or a crash. A login goes only into a private file. `_check_found` requests every guessed address again before it is listed. nuclei's own home is `DATA_DIR/nuclei`. `nuclei-<template id>` kinds are not in `RULES`.
 - Page discovery (`crawl.py`): address variations count as separate pages while their content keeps changing; addresses named in the site's own scripts are read too. In a logged-in scan, `_Crawl._access` also fetches each page without the login and records how it looks (`db.ACCESS`).
 - A check that fails with a request/scope/OS error is logged and the scan carries on (`ChecksJob.work`). Any other exception fails the job.
 
@@ -64,9 +65,9 @@ Django 5.2 with SQLite. It stores and shows reports; it never scans, and the des
 5. Test that it fires on the `Weak` handler in `tests/test_core.py` and stays silent on `Strict`.
 
 Rules:
-- Requests go only through `ctx.client`. The exceptions are the TLS check, which contacts only `ctx.target.host`, outside content for screenshots, and the deep scan.
+- Requests go only through `ctx.client`. The exceptions are the TLS check, which contacts only `ctx.target.host`, outside content for screenshots, the deep scan and the extra tools.
 - Addresses written by a site can be malformed: use `net.join`, not `urljoin`.
-- Never change data on the target, submit forms, or brute-force. Only the deep scan may do the first two.
+- Never change data on the target, submit forms, or brute-force. Only the deep scan may do the first two. nuclei's templates may send POST requests, but those that are known to change something are left out.
 - Never put secret values in evidence text (screenshots may show them): name the variable or cookie, not its value.
 - A status code alone is not evidence, because many sites answer every path with 200.
 - Do not score an issue above its real impact.
@@ -74,6 +75,7 @@ Rules:
 ## Tests
 
 - `tests/test_screenshots.py` and one test in `test_ui.py` need Xvfb, and Chromium or Google Chrome.
+- `tests/test_tools.py` uses small stand-ins that print saved output of the real tools. Each real tool also has a test, which is skipped if it is not installed.
 - Tests start local `http.server` handlers and never touch the internet.
 - `tests/conftest.py` autouse fixture redirects `db.DATA_DIR` to tmp and makes `lookup.requests.get` raise, so lookups are offline.
 - `tests/demo_site.py` is the insecure site that users run to try the app. It must trigger every kind in `RULES`, apart from the few listed in its test.
