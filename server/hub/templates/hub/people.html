@@ -1,0 +1,15 @@
+{% extends "hub/base.html" %}{% block title %}People{% endblock %}
+{% block main %}<h1>People</h1>
+<p class="muted">Disabling an account logs that person out at once and keeps their reports.</p>
+<div class="card scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Reports</th><th>Last login</th><th></th></tr></thead><tbody>
+{% for person in people %}<tr><td>{{ person.username }}</td>
+<td>{% if person.is_staff %}Administrator{% else %}Member{% endif %}{% if not person.is_active %}, <strong>disabled</strong>{% endif %}</td>
+<td>{{ person.total }}</td><td>{{ person.last_login|date:"j M Y"|default:"Never" }}</td>
+<td>{% if person != user %}<form class="row" method="post" action="{% url 'change-person' person.pk %}">{% csrf_token %}
+<a class="button" href="{% url 'set-password' person.pk %}">Set password</a>
+{% if person.is_staff %}<button name="change" value="member">Make member</button>{% else %}<button name="change" value="admin">Make administrator</button>{% endif %}
+{% if person.is_active %}<button class="danger" name="change" value="disable">Disable</button>{% else %}<button name="change" value="enable">Enable</button>{% endif %}
+</form>{% else %}<span class="muted">You</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<h2>Add a person</h2>
+<form class="card fields" method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Create account</button></form>{% endblock %}

@@ -1,0 +1,39 @@
+{% extends "hub/base.html" %}{% load hub %}{% block title %}{{ report.url }}{% endblock %}
+{% block main %}
+<p class="muted">{% if user.is_staff %}{{ report.owner.username }} / {% endif %}{% for name in report.folder %}{{ name }} / {% endfor %}</p>
+<h1>{{ report.url }}</h1>
+<p class="muted">Scan started {{ report.started }} · {{ report.get_status_display }}</p>
+{% if report.status == "stopped" or report.status == "failed" %}<p><strong>This scan did not finish, so this report is incomplete.</strong></p>{% endif %}
+<div class="row"><a class="button" href="{% url 'export' report.pk 'html' %}">Export HTML</a>
+<a class="button" href="{% url 'export' report.pk 'json' %}">Export JSON</a></div>
+
+<h2>Issues</h2>
+<nav class="row filters" aria-label="Filter issues by status">{% for value, name, count in filters %}<a href="{% if value %}?state={{ value }}{% else %}{% url 'report' report.pk %}{% endif %}"{% if value == state %} aria-current="true"{% endif %}>{{ name }} {{ count }}</a>{% endfor %}</nav>
+<p class="row">{% for severity, count in counts %}{% with text=count|stringformat:"d" %}{% badge severity severity|add:" "|add:text %}{% endwith %}{% endfor %}</p>
+{% for issue in issues %}<section class="card issue" id="issue-{{ issue.pk }}">
+<span class="row">{% if issue.score %}{% with score=issue.score|floatformat:1 %}{% badge issue.severity issue.severity|add:" "|add:score %}{% endwith %}{% else %}{% badge issue.severity %}{% endif %}
+{% if issue.state != "open" %}<strong>{{ issue.get_state_display }}</strong>{% endif %}</span>
+<h3>{{ issue.title }}</h3>
+<p class="url">{{ issue.url }}{% if issue.param %}<br>Item: {{ issue.param }}{% endif %}</p>
+<p class="muted">{{ issue.confidence }} · {{ issue.category }}{% if issue.cwe %} · {{ issue.cwe }}{% endif %} · Found by {{ issue.source }}</p>
+<div class="scroll">{{ issue.evidence_html }}</div>
+{% if issue.pictured %}<a href="{% url 'screenshot' issue.pk %}"><img class="shot" loading="lazy" src="{% url 'screenshot' issue.pk %}" alt="Screenshot of the evidence for {{ issue.title }}"></a>{% endif %}
+<p><strong>How to fix:</strong> {{ issue.fix|default:"No fix recorded for this issue." }}</p>
+{% if issue.vector %}<p class="muted">CVSS vector: <code>{{ issue.vector }}</code></p>{% endif %}
+<form class="review" method="post" action="{% url 'review' issue.pk %}">{% csrf_token %}<input type="hidden" name="showing" value="{{ state }}">
+<label for="note-{{ issue.pk }}"><strong>Notes</strong> <span class="muted">(included in exported reports)</span></label>
+<textarea id="note-{{ issue.pk }}" name="note" maxlength="10000">
+{{ issue.note }}</textarea>
+<span class="row"><label for="state-{{ issue.pk }}"><strong>Status</strong></label><select id="state-{{ issue.pk }}" name="state">{% for value, name in states %}<option value="{{ value }}"{% if value == issue.state %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+<button class="primary">Save</button></span></form></section>
+{% empty %}<p class="card">{% if state %}No issues have this status.{% else %}No issues to show.{% endif %}</p>{% endfor %}
+
+<h2>Technologies</h2>
+<div class="card">{% if report.technologies %}<ul class="note">{% for item in report.technologies %}<li>{{ item.name }} {{ item.version }}</li>{% endfor %}</ul>{% else %}None identified.{% endif %}</div>
+<h2>Pages checked</h2><div class="card">{{ pages }}</div>
+<h2>Coverage</h2><div class="card">{{ coverage }}</div>
+<h2>Delete this report</h2>
+<details class="card"><summary>Delete…</summary><p>This removes the report, its screenshots and your notes from this server for good. The copy on the
+desktop is not affected.</p>
+<form method="post" action="{% url 'delete-report' report.pk %}">{% csrf_token %}<button class="danger">Delete for good</button></form></details>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "hub/base.html" %}{% load hub %}{% block title %}Dashboard{% endblock %}
+{% block main %}<h1>{% if user.is_staff %}Everyone's reports{% else %}Your reports{% endif %}</h1>
+{% if total %}
+<h2>Open issues</h2>
+<ul class="counts">{% for severity, count in counts %}<li><b>{{ count }}</b>{% badge severity %}</li>{% endfor %}</ul>
+<h2>Latest reports</h2>
+<ul class="recent card">{% for report in recent %}{% include "hub/line.html" %}{% endfor %}</ul>
+<p><a href="{% url 'reports' %}">All {{ total }} report{{ total|pluralize }}</a></p>
+{% else %}<p class="card">There are no reports yet. They appear here once they are uploaded from the KTScan desktop app.</p>{% endif %}
+{% endblock %}

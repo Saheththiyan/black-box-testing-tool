@@ -21,3 +21,13 @@ jobs:
           PYTHON="${XDG_DATA_HOME:-$HOME/.local/share}/ktscan/venv/bin/python"
           "$PYTHON" -m pip install -q pytest
           "$PYTHON" -m pytest -q
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the web app
+        run: |
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q -r server/requirements.txt
+          /tmp/venv/bin/python server/manage.py makemigrations --check
+          /tmp/venv/bin/python server/manage.py test hub

@@ -1,0 +1,15 @@
+{% extends "hub/base.html" %}{% block title %}Account{% endblock %}
+{% block main %}<h1>Account</h1>
+{% if secret %}<div class="card" role="status"><h2>Your new token</h2><p>Copy it now. It cannot be shown again.</p>
+<pre class="secret">{{ secret }}</pre></div>{% endif %}
+<h2>Upload tokens</h2>
+<p class="muted">The desktop app will use a token to upload your reports. A token can do nothing else. Make one for each computer, and
+revoke it if that computer is lost.</p>
+{% if tokens %}<div class="card scroll"><table><thead><tr><th>Computer</th><th>Created</th><th></th></tr></thead><tbody>
+{% for item in tokens %}<tr><td>{{ item.name }}</td><td>{{ item.created|date:"j M Y" }}</td><td>
+<form method="post" action="{% url 'revoke-token' item.pk %}">{% csrf_token %}<button class="danger" aria-label="Revoke {{ item.name }}">Revoke</button></form></td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+<form class="card fields" method="post" action="{% url 'add-token' %}">{% csrf_token %}{{ token.as_p }}<button>Create token</button></form>
+<h2>Change password</h2>
+<form class="card fields" method="post" action="{% url 'account' %}">{% csrf_token %}{{ password.as_p }}<button class="primary">Change password</button></form>
+{% endblock %}

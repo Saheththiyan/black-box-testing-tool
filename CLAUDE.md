@@ -13,6 +13,18 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest           # all tests
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/test_core.py::test_name   # one test
 ```
 
+KTScan Hub, the web app in `server/`, has its own small environment without Qt:
+
+```bash
+python3 -m venv .venv-hub && .venv-hub/bin/pip install -r server/requirements.txt
+.venv-hub/bin/python server/manage.py test hub
+export KTSCAN_HUB_DEV=1                                          # to try it without HTTPS, on your own computer only
+.venv-hub/bin/python server/manage.py migrate
+.venv-hub/bin/python server/manage.py createsuperuser            # the first administrator
+.venv-hub/bin/python server/manage.py load_report NAME report.json --folder Client 2026    # a JSON export
+.venv-hub/bin/python server/manage.py runserver
+```
+
 `./install.sh` builds a venv in `~/.local/share/ktscan/venv` (asks first; `--yes` skips the prompt, `--uninstall` removes it) and links `/usr/local/bin/ktscan` to `run.sh`, which runs that venv. Users install with `curl … | bash`: the script then has no repository around it, so it downloads the tip of `main` into `~/.local/share/ktscan/app`. **Every push to `main` is what users get.** It also carries over data from the app's old name, `black-box-testing-tool`. CI (`.github/workflows/`) runs the real installer then pytest in a `kalilinux/kali-rolling` container. Dependencies in `requirements.txt` are pinned exactly.
 
 ## Architecture
@@ -32,6 +44,16 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
 - **`zap.py`**: the optional deep scan (off by default, needs the `zaproxy` package and a per-scan confirmation in the UI). It launches OWASP ZAP as a daemon and drives it over its API to send active attacks and submit forms, then turns ZAP's alerts into `zap-<pluginId>` findings (built directly, not via `issues.make`, so these kinds are not in `RULES`). ZAP sends its own requests, so the scope lock, rate limit and skip-list are re-applied inside ZAP in `_prepare`. Failure is logged, never raised, so the normal results still stand. Findings redact the session like every other check.
 - Page discovery (`crawl.py`): address variations count as separate pages while their content keeps changing; addresses named in the site's own scripts are read too. In a logged-in scan, `_Crawl._access` also fetches each page without the login and records how it looks (`db.ACCESS`).
 - A check that fails with a request/scope/OS error is logged and the scan carries on (`ChecksJob.work`). Any other exception fails the job.
+
+## Web app (`server/hub`)
+
+Django 5.2 with SQLite. It stores and shows reports; it never scans, and the desktop app works without it. Planned next: upload from the desktop app, then hosting with Docker Compose behind Caddy.
+
+- Look up reports only through `Report.visible_to(user)`: administrators (`is_staff`) see all, members their own, and anything else answers 404. `LoginRequiredMiddleware` guards every page.
+- `Report.load` reads the desktop app's JSON export (`report.to_json`). `report.py` renders both exports and parts of the pages, so `report`, `db` and `scoring` must stay free of Qt.
+- Folders are a list of names on each report. They are arranged on the desktop, not here. Status and notes are edited here only, and false positives are left out of the HTML export.
+- Scanned text is hostile and screenshots hold live secrets: pages have no JavaScript, a strict CSP and `no-store`.
+- Accounts are disabled, never deleted. Upload tokens are stored as hashes.
 
 ## Adding a check
 

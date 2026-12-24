@@ -1,0 +1,16 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>{% block title %}{% endblock %} · KTScan Hub</title><link rel="stylesheet" href="{% static 'hub/hub.css' %}"></head>
+<body>
+{% if user.is_authenticated %}{% with here=request.resolver_match.url_name %}
+<nav class="bar"><div><strong>KTScan Hub</strong>
+<a href="{% url 'dashboard' %}"{% if here == "dashboard" %} aria-current="page"{% endif %}>Dashboard</a>
+<a href="{% url 'reports' %}"{% if here == "reports" or here == "report" %} aria-current="page"{% endif %}>Reports</a>
+{% if user.is_staff %}<a href="{% url 'people' %}"{% if here == "people" or here == "set-password" %} aria-current="page"{% endif %}>People</a>{% endif %}
+<a href="{% url 'account' %}"{% if here == "account" or here == "add-token" %} aria-current="page"{% endif %}>Account</a>
+<form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Log out {{ user.username }}</button></form></div></nav>
+{% endwith %}{% endif %}
+<main>
+{% for message in messages %}<p class="message {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}
+{% block main %}{% endblock %}
+</main></body></html>
