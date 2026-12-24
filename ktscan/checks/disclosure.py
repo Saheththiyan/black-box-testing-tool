@@ -31,7 +31,7 @@ FILES = [
     ("/actuator/env", "exposed-status", re.compile(rb'\A\s*\{.*"propertySources"', re.S)),
     ("/debug/pprof/", "exposed-status", re.compile(rb"Types of profiles available")),
 ]
-MAX_FOLDERS = 10
+MAX_FOLDERS = 20
 
 
 def banners(page):
@@ -70,12 +70,15 @@ def robots(ctx):
 
 
 def _folders(ctx):
-    """The top of the site and each folder that leads to the entered page, because an app can sit in any of them."""
-    folders = {}
-    for url in (ctx.target.url, ctx.home.url):
-        parts = urlsplit(url).path.split("/")[:-1]
-        folders |= {"/".join(parts[:end]): True for end in range(1, len(parts) + 1)}
-    return list(folders)[:MAX_FOLDERS]
+    """The folders of the entered address and of every page found, because an app can sit in any of them."""
+    def above(*urls):
+        paths = [urlsplit(url).path.split("/")[:-1] for url in urls]
+        return {"/".join(parts[:end]): True for parts in paths for end in range(1, len(parts) + 1)}
+    found = above(*(page.url for page in ctx.pages))
+    folders = list(above(ctx.target.url, ctx.home.url) | dict.fromkeys(sorted(found, key=lambda path: path.count("/"))))
+    if len(folders) > MAX_FOLDERS:
+        ctx.gap(f"Exposed files were looked for in only {MAX_FOLDERS} of the site's {len(folders)} folders.")
+    return folders[:MAX_FOLDERS]
 
 
 def exposed_files(ctx):

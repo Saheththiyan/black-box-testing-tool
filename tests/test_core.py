@@ -2,11 +2,13 @@ import http.server
 import ssl
 import subprocess
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 import demo_site
 from ktscan.checks import CHECKS, Context
+from ktscan.checks.disclosure import MAX_FOLDERS, _folders
 from ktscan.db import Database
 from ktscan.issues import RULES, make
 from ktscan.net import Client, OutOfScope, Session, parse_target
@@ -69,16 +71,17 @@ class Portal(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path, member, headers = self.path, "sid=" in self.headers.get("Cookie", ""), {"Content-Type": "text/html"}
         status, body = 200, {
-            "/app/shop/": "<a href='/app/start'>Start</a><a href='/app/back'>Back</a><script src='/app/main.js'></script>",
-            "/app/start": "", "/app/back": "", "/app/welcome": "Welcome to the portal",
-            "/app/main.js": "get('/api/users'); get('/api/orders'); get('/api/private'); get('/api/broken')",
-            "/app/.git/HEAD": "ref: refs/heads/main\n", "/app/shop/.env": "DB_PASSWORD=hunter2secret\n",
+            "/": "<a href='/one/two/'>In</a>",
+            "/one/two/": "<a href='/one/start'>Start</a><a href='/one/back'>Back</a><script src='/one/main.js'></script>",
+            "/one/start": "", "/one/back": "", "/one/welcome": "Welcome to the portal",
+            "/one/main.js": "get('/api/users'); get('/api/orders'); get('/api/private'); get('/api/broken')",
+            "/one/.git/HEAD": "ref: refs/heads/main\n", "/one/two/.env": "DB_PASSWORD=hunter2secret\n",
             "/api/users": "[]", "/api/orders": "[]", "/api/private": "[]", "/api/broken": "[]"}.get(path)
-        if path in ("/app/start", "/app/back"):
+        if path in ("/one/start", "/one/back"):
             status = 302
-            headers |= {"Location": "/app/welcome" if path == "/app/start" else "/app/shop/",
+            headers |= {"Location": "/one/welcome" if path == "/one/start" else "/one/two/",
                         "Set-Cookie": f"{path[5:]}=supersecretvalue; Path=/"}
-        elif path == "/app/shop/" and not member:
+        elif path == "/one/two/" and not member:
             headers["Set-Cookie"] = "sid=supersecretvalue; Path=/; HttpOnly"
         elif path.startswith("/api/"):
             headers["Content-Type"] = "application/json; charset=utf-8"
@@ -177,25 +180,36 @@ def test_strict_site_is_nearly_clean(serve):
 def test_cookies_set_by_redirects_and_for_new_visitors(serve):
     url = serve(Portal)
     for session in (Session(), Session.parse("sid=mysessionsecret")):
-        found = {(f.kind, f.param): f for f in run_checks(url + "app/shop/", session) if f.category == "Cookies"}
+        found = {(f.kind, f.param): f for f in run_checks(url + "one/two/", session) if f.category == "Cookies"}
         # The login cookie has HttpOnly, and over plain HTTP the Secure flag is not expected.
         assert set(found) == {("cookie-samesite", "sid"), ("cookie-samesite", "start"), ("cookie-httponly", "start"),
                               ("cookie-samesite", "back"), ("cookie-httponly", "back")}
-        assert found["cookie-httponly", "start"].evidence.endswith(f"Set by {url}app/start")
+        assert found["cookie-httponly", "start"].evidence.endswith(f"Set by {url}one/start")
         assert ("for a visitor without the login" in found["cookie-samesite", "sid"].evidence) == bool(session)
         assert "supersecretvalue" not in repr(found)
 
 
 def test_files_exposed_in_the_folder_of_the_app(serve):
     url = serve(Portal)
-    found = {(f.kind, f.url) for f in run_checks(url + "app/shop/") if f.kind.startswith("exposed")}
-    assert found == {("exposed-git", url + "app/.git/HEAD"), ("exposed-env", url + "app/shop/.env")}
-    assert not [f for f in run_checks(serve(Strict) + "app/shop/") if f.kind.startswith("exposed")]
+    for entered in ("one/two/", ""):  # typed in, or only linked from the home page
+        found = {(f.kind, f.url) for f in run_checks(url + entered) if f.kind.startswith("exposed")}
+        assert found == {("exposed-git", url + "one/.git/HEAD"), ("exposed-env", url + "one/two/.env")}
+    assert not [f for f in run_checks(serve(Strict) + "one/two/") if f.kind.startswith("exposed")]
+
+
+def test_folders_searched_have_a_limit():
+    gaps = []
+    ctx = Context(Client(parse_target("http://a.example/x/y")), None, gaps.append)
+    ctx.home = SimpleNamespace(url="http://a.example/x/y")
+    ctx.pages = [SimpleNamespace(url=f"http://a.example/deep/{n}/page") for n in range(40)]
+    folders = _folders(ctx)
+    assert folders[:4] == ["", "/x", "/deep", "/deep/0"] and len(folders) == MAX_FOLDERS
+    assert "20 of the site's 43 folders" in gaps[0]
 
 
 def test_cors_on_the_api_that_scripts_use(serve):
     url = serve(Portal)
-    issue, = [f for f in run_checks(url + "app/shop/") if f.kind.startswith("cors")]
+    issue, = [f for f in run_checks(url + "one/two/") if f.kind.startswith("cors")]
     assert issue.kind == "cors-credentials" and issue.url == url + "api/users"
     assert issue.evidence.endswith(f"The same at:\n{url}api/orders")  # not /private, nor /broken, which hangs up
 

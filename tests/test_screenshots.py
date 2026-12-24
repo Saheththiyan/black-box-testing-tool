@@ -109,7 +109,7 @@ def test_images_prove_the_issues(serve, shown):
 
 def test_cookie_is_shown_in_the_response_that_sets_it(serve, shown):
     found, images = [], []
-    ctx = context(serve(Portal) + "app/shop/", Session.parse("sid=mysessionsecret"), found)
+    ctx = context(serve(Portal) + "one/two/", Session.parse("sid=mysessionsecret"), found)
     cookies(ctx)
     gone = make("cookie-httponly", ctx.target.url, "Set-Cookie: old=[value hidden]", "test", param="old")
     screenshots.take(ctx, [*found, gone], lambda f, image: images.append(f))
