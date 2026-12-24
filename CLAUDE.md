@@ -4,6 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 KTScan: a PySide6 desktop app (Kali/Ubuntu/Debian only) that crawls one web target and reports issues with evidence, fix, CWE and a CVSS 4.0 score.
 
+## Status and workflow
+
+The agreed plan has five phases: 1 folders, 2 screenshots, 3 the web app (KTScan Hub), 4 upload from the desktop app to the hub, 5 internal hosting. Phases 1 to 3 and the optional extra tools are done and on `dev`. **Phase 4 is next.**
+
+- Work on `dev`. `main` is what users install, so merge into it only when a release is wanted.
+- Commit and push only when asked.
+
 ## Commands
 
 ```bash
@@ -25,13 +32,15 @@ export KTSCAN_HUB_DEV=1                                          # to try it wit
 .venv-hub/bin/python server/manage.py runserver
 ```
 
-`./install.sh` builds a venv in `~/.local/share/ktscan/venv` (asks first; `--yes` skips the prompt but not the separate one for the optional tools, `--tools` includes those, `--uninstall` removes it) and links `/usr/local/bin/ktscan` to `run.sh`, which runs that venv. Users install with `curl … | bash`: the script then has no repository around it, so it downloads the tip of `main` into `~/.local/share/ktscan/app`. **Every push to `main` is what users get.** It also carries over data from the app's old name, `black-box-testing-tool`. CI (`.github/workflows/`) runs the real installer then pytest in a `kalilinux/kali-rolling` container. Dependencies in `requirements.txt` are pinned exactly.
+The hub is set up through the environment: `KTSCAN_HUB_DATA` (folder for the database and secret key, default `~/.local/share/ktscan-hub`), `KTSCAN_HUB_HOSTS` (host names it answers to) and `KTSCAN_HUB_DEV=1` (trial mode: cookies work without HTTPS, and Django serves the static files). Point `KTSCAN_HUB_DATA` at another folder to try things without touching real reports.
+
+`./install.sh` builds a venv in `~/.local/share/ktscan/venv` (asks first; `--yes` skips the prompt but not the separate one for the optional tools, `--tools` includes those, `--uninstall` removes it) and links `/usr/local/bin/ktscan` to `run.sh`, which runs that venv. Users install with `curl … | bash`: the script then has no repository around it, so it downloads the tip of `main` into `~/.local/share/ktscan/app`. **Every push to `main` is what users get.** It also carries over data from the app's old name, `black-box-testing-tool`. CI (`.github/workflows/`) runs the real installer with `--tools`, then pytest, in a `kalilinux/kali-rolling` container, and the hub's tests in a second job. Dependencies in `requirements.txt` are pinned exactly.
 
 ## Architecture
 
 Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `Runner` queues one job at a time) → builds a `checks.Context` → runs each entry of `checks.CHECKS` in order → findings, technologies, pages and logs go back to the UI as Qt signals → stored in SQLite by `db.Database`.
 
-- **`net.py`**: `parse_target` turns user input into a `Target`; `Client` is the only HTTP path for checks. It enforces same-host scope (`OutOfScope`), the rate limit, the body cap (`MAX_BODY`) and the Stop button (`Stopped`). `Session` holds the pasted cookie/header and `redact()`s it out of any text.
+- **`net.py`**: `parse_target` turns user input into a `Target`; `Client` is the only HTTP path for checks. It enforces same-host scope (`OutOfScope`), the rate limit, the body cap (`MAX_BODY`) and the Stop button (`Stopped`). `response.history` holds the redirects it followed, because they can set cookies too. `Session` holds the pasted cookie/header and `redact()`s it out of any text.
 - **`checks/__init__.py`**: `Context` lazily caches `home`, `pages` (from `crawl.crawl`) and `scripts` (same-host JS) so checks share one crawl. The crawl also fills `apis` (addresses that answer with JSON), and in a logged-in scan keeps each page's answer without the login as `page.without_login`. `ctx.report(kind, url, evidence)` redacts the session and builds a `Finding` via `issues.make`. `each_page(check)` adapts a per-page generator yielding `(kind, evidence, param)` and groups repeats across pages into one issue.
 - **`issues.py`**: `RULES` holds the title, fix, CWE and default CVSS vector for every `kind`. A check reports a kind, never free-form wording. An empty vector means informational.
 - **`scoring.py`**: CVSS 4.0 vector → score/severity (via the `cvss` package). Users can edit vectors in the UI, and `db` re-scores them.
@@ -43,20 +52,30 @@ Flow: `ui/window.py` → `runner.ChecksJob` (a `ThreadJob` on a daemon thread; `
 - **`report.py`**: HTML/JSON export, with screenshots embedded. Each report ends with a coverage section built from the `coverage` the job emits: what was checked, what was skipped (`ctx.skipped`, with reasons from `crawl.py`) and `ctx.gaps`, and a fixed "test by hand" list.
 - **`zap.py`**: the optional deep scan (off by default, needs the `zaproxy` package and a per-scan confirmation in the UI). It launches OWASP ZAP as a daemon and drives it over its API to send active attacks and submit forms, then turns ZAP's alerts into `zap-<pluginId>` findings (built directly, not via `issues.make`, so these kinds are not in `RULES`). ZAP sends its own requests, so the scope lock, rate limit and skip-list are re-applied inside ZAP in `_prepare`. Failure is logged, never raised, so the normal results still stand. Findings redact the session like every other check.
 - **`tools.py`**: the optional extra tools (port scan with RustScan and nmap, ffuf, dirb, nuclei), run one at a time by `ToolJob` from the Tools page (`ui/tools_page.py`) and added to the scan that was open. No Qt. They send their own requests, so `commands` sets the scope and rate for each tool, `parse_flags` accepts only the flags in `TOOLS`, `read_words` drops risky words, and `stays_on_site` picks the nuclei templates, because nuclei itself lets a template contact other hosts. `_execute` starts a tool with an empty environment and ends it on Stop or a crash. A login goes only into a private file. `_check_found` requests every guessed address again before it is listed. nuclei's own home is `DATA_DIR/nuclei`. `nuclei-<template id>` kinds are not in `RULES`.
+- Exposed files (`checks/disclosure.py`) are looked for in the folders of every page found, at most `MAX_FOLDERS`; the rest is noted as a gap.
 - Page discovery (`crawl.py`): address variations count as separate pages while their content keeps changing; addresses named in the site's own scripts are read too. In a logged-in scan, `_Crawl._access` also fetches each page without the login and records how it looks (`db.ACCESS`).
 - A check that fails with a request/scope/OS error is logged and the scan carries on (`ChecksJob.work`). Any other exception fails the job.
 
 ## Web app (`server/hub`)
 
-Django 5.2 with SQLite. It stores and shows reports; it never scans, and the desktop app works without it. Planned next: upload from the desktop app, then hosting with Docker Compose behind Caddy.
+Django 5.2 with SQLite. It stores and shows reports; it never scans, and the desktop app works without it.
+
+Models: `Report` (one scan, with its owner and folder path), `Issue` (one finding, with its screenshot as a PNG in the database, status and notes) and `Token`. `Report.load` checks everything first, then saves the report and its issues together or not at all.
 
 - Look up reports only through `Report.visible_to(user)`: administrators (`is_staff`) see all, members their own, and anything else answers 404. `LoginRequiredMiddleware` guards every page.
 - `Report.load` reads the desktop app's JSON export (`report.to_json`). `report.py` renders both exports and parts of the pages, so `report`, `db` and `scoring` must stay free of Qt.
 - Folders are a list of names on each report. They are arranged on the desktop, not here. Status and notes are edited here only, and false positives are left out of the HTML export.
 - Scanned text is hostile and screenshots hold live secrets: pages have no JavaScript, a strict CSP and `no-store`. The one exception is `copy.js`, allowed only on the page that shows a new token.
-- The dashboard shows each site once, by its latest finished scan (a site is one address scanned by one person).
-- `DEBUG` stays off, also with `KTSCAN_HUB_DEV=1`. Every missing or forbidden page gives the same 404, which says nothing about why.
-- Accounts are disabled, never deleted. Upload tokens are stored as hashes.
+- The dashboard answers "which sites need work now": each site once, by its latest finished scan, compared with the one before. A site is one address scanned by one person. Older reports must not count there. Nothing about it is stored.
+- `DEBUG` stays off, also with `KTSCAN_HUB_DEV=1`. Every missing or forbidden page, admin pages included, gives the same 404, which says nothing about why. Errors go to the console.
+- `annotate(Count(...))` drops the model's usual order, so such a query needs its own `order_by`.
+- Looks: plain CSS in `hub.css` with the desktop app's colours (`ui/theme.py`), in light and dark. Icons are in `templatetags/hub.py`, and forms are drawn by `fields.html`. Things open and close with `<details>`, because there are no scripts. Check changes in light, dark and at phone width.
+- Accounts are disabled, never deleted. Upload tokens are stored as hashes, and are shown once.
+
+Still open:
+- Phase 4: nothing accepts tokens yet. The upload is one way, over HTTPS, and a token can do nothing else. Uploading a report again must keep the hub's statuses and notes, so reports need the desktop's scan `uid` here. Limit the size of uploads. `Report.load` does not check the shape of `coverage`, `technologies` and `pages`, which `report.py` relies on; `coverage` can also hold only `tools`. The README and Settings say that scans stay on this computer, which must then be changed.
+- Statuses and notes do not carry over to the next scan of the same site, so a false positive comes back as open.
+- Phase 5: Docker Compose behind Caddy, backups, VPN and certificate, a limit on password guessing, HSTS, and the static files. The database is not encrypted.
 
 ## Adding a check
 
