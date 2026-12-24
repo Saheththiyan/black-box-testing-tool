@@ -29,6 +29,7 @@ class Context:
         self.skipped = {}  # reason: {"count": how many addresses, "urls": the first of them}
         self.gaps = []  # what a check could not look at
         self.forms = set()
+        self.apis = []  # addresses that answered with JSON, which the crawl finds in scripts
         self.attacked = False  # whether the deep scan got as far as sending anything
         self.access = []  # for each page, how it looks without the login (see _Crawl._access)
         self._scripts = {}

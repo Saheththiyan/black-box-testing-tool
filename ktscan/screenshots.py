@@ -28,7 +28,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
 from .checks.crawl import FILES, RISKY
 from .checks.disclosure import COMMENT_RE
-from .checks.headers import hide_cookie
+from .checks.headers import hide_cookie, weak_cookies
 from .checks.leaked_keys import find_keys
 from .issues import COOKIES, HEADERS
 from .net import Client, OutOfScope, join, parse_target
@@ -174,7 +174,7 @@ class _Camera:
             return self._headers(url, ("Access-Control-Allow-Origin", "Access-Control-Allow-Credentials"),
                                  sent={"Origin": origin})
         if finding.category == COOKIES:
-            return self._headers(url, evidence, note=(f"Cookie {finding.param}", f"{FLAGS[kind]} is not set"))
+            return self._cookie(finding)
         if finding.category == HEADERS or kind == "banner":
             return self._headers(url, evidence, absent=ABSENT.get(kind))
         if detected := re.match(r"(.+?) (\S+) was detected", evidence):
@@ -311,9 +311,22 @@ class _Camera:
             key = text.split("\n")[line - 1][column - 1:column - 1 + length]
             return self._window(finding.url, key, source=is_page)
 
-    def _headers(self, url, important, absent=None, note=None, sent=None):
+    def _cookie(self, finding):
+        """The response that sets the cookie, or None if none does any more. It may be a redirect."""
+        setter = re.search(r"^Set by (\S+)( for a visitor without the login)?", finding.evidence, re.M)
+        address, without = setter.groups() if setter else (finding.url, None)
+        if "[hidden]" in address:
+            return None
+        live = (self.ctx.client.get(address, login=False), _now()) if without else self._live(address)
+        for response in (*live[0].history, live[0]):
+            for kind, shown, name in weak_cookies(response):
+                if (kind, name) == (finding.kind, finding.param):
+                    return self._headers(response.url, shown, note=(f"Cookie {name}", f"{FLAGS[kind]} is not set"),
+                                         live=(response, live[1]))
+
+    def _headers(self, url, important, absent=None, note=None, sent=None, live=None):
         """The headers the server sent. Lines that occur in important are marked, and so is the one that is absent."""
-        response, when = (self.ctx.client.get(url, headers=sent), _now()) if sent else self._live(url)
+        response, when = live or ((self.ctx.client.get(url, headers=sent), _now()) if sent else self._live(url))
         rows = []
         for name, value in response.raw.headers.items():
             if name.lower() == "set-cookie":

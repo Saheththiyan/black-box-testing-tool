@@ -1,5 +1,6 @@
 import re
 import secrets
+from itertools import product
 from urllib.parse import urljoin, urlsplit
 
 import requests
@@ -30,6 +31,7 @@ FILES = [
     ("/actuator/env", "exposed-status", re.compile(rb'\A\s*\{.*"propertySources"', re.S)),
     ("/debug/pprof/", "exposed-status", re.compile(rb"Types of profiles available")),
 ]
+MAX_FOLDERS = 10
 
 
 def banners(page):
@@ -67,9 +69,18 @@ def robots(ctx):
             ctx.report("robots", response.url, "\n".join(dict.fromkeys(paths[:40])))
 
 
+def _folders(ctx):
+    """The top of the site and each folder that leads to the entered page, because an app can sit in any of them."""
+    folders = {}
+    for url in (ctx.target.url, ctx.home.url):
+        parts = urlsplit(url).path.split("/")[:-1]
+        folders |= {"/".join(parts[:end]): True for end in range(1, len(parts) + 1)}
+    return list(folders)[:MAX_FOLDERS]
+
+
 def exposed_files(ctx):
-    for path, kind, pattern in FILES:
-        response = ctx.client.get(path)
+    for folder, (path, kind, pattern) in product(_folders(ctx), FILES):
+        response = ctx.client.get(ctx.target.origin + folder + path)
         if response.status_code != 200 or not pattern.search(response.content[:200_000]):
             continue
         if kind == "exposed-env":

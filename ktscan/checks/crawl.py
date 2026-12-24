@@ -134,6 +134,7 @@ class _Crawl:
             plain = client.get(page.url, login=False)
         except (requests.RequestException, OutOfScope):
             return ""
+        page.without_login = plain  # sites set their login cookie only for a visitor who does not have it yet
         if plain.status_code == 429 or plain.status_code >= 500:
             return ""  # the site had a problem, which says nothing about the login
         without = BeautifulSoup(plain.text, "html.parser")
@@ -162,13 +163,18 @@ class _Crawl:
                 continue
             if page.status_code in (401, 403):
                 ctx.skip(NEEDS_LOGIN, url)
-            if page.status_code != 200 or "html" not in page.headers.get("Content-Type", ""):
+            kind = page.headers.get("Content-Type", "").lower()
+            if page.status_code == 200 and "json" in kind and page.url not in ctx.apis:
+                ctx.apis.append(page.url)
+            if page.status_code != 200 or "html" not in kind:
                 continue
             soup = BeautifulSoup(page.text, "html.parser")
             if page.url != url and _asks_password(soup):
                 ctx.skip(NEEDS_LOGIN, url)
-            if page.url != url and page.url in self.seen and any(page.url == known.url for known in self.pages):
-                continue  # redirected to a page we already have
+            known = next((known for known in self.pages if known.url == page.url), None)
+            if page.url != url and known:  # redirected to a page we already have
+                known.history = known.history + page.history  # these redirects can set cookies too
+                continue
             if from_script and frozenset(words(soup)) in self.said:
                 continue  # many apps answer every address with the same page
             self.visits[_group(page.url)] += 1

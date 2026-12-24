@@ -1,5 +1,11 @@
 import re
 
+import requests
+
+from . import crawl
+
+MAX_APIS = 20
+
 
 def _csp(value):
     directives = {}
@@ -55,12 +61,24 @@ def hide_cookie(line):
 
 
 def cookies(page):
-    for line in page.raw.headers.getlist("Set-Cookie"):
+    yield from weak_cookies(page)
+    for response in page.history:
+        for kind, shown, name in weak_cookies(response):
+            yield kind, f"{shown}\nSet by {response.url}", name
+    if without := getattr(page, "without_login", None):
+        for response in (*without.history, without):
+            for kind, shown, name in weak_cookies(response):
+                yield kind, f"{shown}\nSet by {response.url} for a visitor without the login", name
+
+
+def weak_cookies(response):
+    """Yield (issue kind, the header without its value, cookie name) for one response."""
+    for line in response.raw.headers.getlist("Set-Cookie"):
         name, _, rest = line.partition("=")
         name = name.strip()
         flags = {part.partition("=")[0].strip().lower() for part in rest.split(";")[1:]}
         shown = hide_cookie(line)
-        if "secure" not in flags and page.url.startswith("https:"):
+        if "secure" not in flags and response.url.startswith("https:"):
             yield "cookie-secure", shown, name
         if "httponly" not in flags:
             yield "cookie-httponly", shown, name
@@ -69,13 +87,37 @@ def cookies(page):
 
 
 def cors(ctx):
+    if len(ctx.apis) > MAX_APIS:
+        ctx.gap(f"Cross-origin access was tested on only the first {MAX_APIS} of {len(ctx.apis)} API addresses.")
+    groups = {}
+    for url in dict.fromkeys([ctx.target.url, *ctx.apis[:MAX_APIS]]):
+        try:
+            kind, evidence = _cors(ctx, url)
+        except requests.RequestException:
+            if url == ctx.target.url:
+                raise
+            ctx.log(f"Could not read {ctx.client.session.redact(url)}")
+            ctx.skip(crawl.NO_ANSWER, url)
+            continue
+        if kind:
+            groups.setdefault(kind, {})[url] = evidence
+    for kind, found in groups.items():
+        (first, evidence), *others = found.items()
+        if others:
+            evidence += "\n\nThe same at:\n" + "\n".join(url for url, _ in others)
+        ctx.report(kind, first, evidence)
+
+
+def _cors(ctx, url):
+    """The kind of issue at an address and its evidence, or two empty texts."""
     for origin in ("https://origin-check.example", "null"):
-        headers = ctx.client.get(ctx.target.url, headers={"Origin": origin}).headers
+        headers = ctx.client.get(url, headers={"Origin": origin}).headers
         allowed = headers.get("Access-Control-Allow-Origin", "")
         credentials = headers.get("Access-Control-Allow-Credentials", "").lower() == "true"
         evidence = (f"Sent Origin: {origin}\nAccess-Control-Allow-Origin: {allowed}\n"
                     f"Access-Control-Allow-Credentials: {str(credentials).lower()}")
         if allowed == origin and credentials:
-            return ctx.report("cors-credentials", ctx.target.url, evidence)
+            return "cors-credentials", evidence
         if allowed in ("*", origin):
-            return ctx.report("cors-open", ctx.target.url, evidence)
+            return "cors-open", evidence
+    return "", ""

@@ -64,6 +64,39 @@ class Strict(Weak):
         self.wfile.write(b"<html>Hello</html>")
 
 
+class Portal(http.server.BaseHTTPRequestHandler):
+    """An app in a folder, with a login cookie set by a redirect, one for new visitors only, and a JSON API."""
+    def do_GET(self):
+        path, member, headers = self.path, "sid=" in self.headers.get("Cookie", ""), {"Content-Type": "text/html"}
+        status, body = 200, {
+            "/app/shop/": "<a href='/app/start'>Start</a><a href='/app/back'>Back</a><script src='/app/main.js'></script>",
+            "/app/start": "", "/app/back": "", "/app/welcome": "Welcome to the portal",
+            "/app/main.js": "get('/api/users'); get('/api/orders'); get('/api/private'); get('/api/broken')",
+            "/app/.git/HEAD": "ref: refs/heads/main\n", "/app/shop/.env": "DB_PASSWORD=hunter2secret\n",
+            "/api/users": "[]", "/api/orders": "[]", "/api/private": "[]", "/api/broken": "[]"}.get(path)
+        if path in ("/app/start", "/app/back"):
+            status = 302
+            headers |= {"Location": "/app/welcome" if path == "/app/start" else "/app/shop/",
+                        "Set-Cookie": f"{path[5:]}=supersecretvalue; Path=/"}
+        elif path == "/app/shop/" and not member:
+            headers["Set-Cookie"] = "sid=supersecretvalue; Path=/; HttpOnly"
+        elif path.startswith("/api/"):
+            headers["Content-Type"] = "application/json; charset=utf-8"
+            if self.headers.get("Origin") and path == "/api/broken":
+                return self.close_connection
+            if self.headers.get("Origin") and path != "/api/private":
+                headers |= {"Access-Control-Allow-Origin": self.headers["Origin"],
+                            "Access-Control-Allow-Credentials": "true"}
+        self.send_response(404 if body is None else status)
+        for pair in headers.items():
+            self.send_header(*pair)
+        self.end_headers()
+        self.wfile.write((body or "").encode())
+
+    def log_message(self, *args):
+        pass
+
+
 @pytest.fixture
 def serve():
     servers = []
@@ -139,6 +172,32 @@ def test_weak_site(serve):
 
 def test_strict_site_is_nearly_clean(serve):
     assert {f.kind for f in run_checks(serve(Strict))} == {"no-https", "banner"}  # Python's own Server header
+
+
+def test_cookies_set_by_redirects_and_for_new_visitors(serve):
+    url = serve(Portal)
+    for session in (Session(), Session.parse("sid=mysessionsecret")):
+        found = {(f.kind, f.param): f for f in run_checks(url + "app/shop/", session) if f.category == "Cookies"}
+        # The login cookie has HttpOnly, and over plain HTTP the Secure flag is not expected.
+        assert set(found) == {("cookie-samesite", "sid"), ("cookie-samesite", "start"), ("cookie-httponly", "start"),
+                              ("cookie-samesite", "back"), ("cookie-httponly", "back")}
+        assert found["cookie-httponly", "start"].evidence.endswith(f"Set by {url}app/start")
+        assert ("for a visitor without the login" in found["cookie-samesite", "sid"].evidence) == bool(session)
+        assert "supersecretvalue" not in repr(found)
+
+
+def test_files_exposed_in_the_folder_of_the_app(serve):
+    url = serve(Portal)
+    found = {(f.kind, f.url) for f in run_checks(url + "app/shop/") if f.kind.startswith("exposed")}
+    assert found == {("exposed-git", url + "app/.git/HEAD"), ("exposed-env", url + "app/shop/.env")}
+    assert not [f for f in run_checks(serve(Strict) + "app/shop/") if f.kind.startswith("exposed")]
+
+
+def test_cors_on_the_api_that_scripts_use(serve):
+    url = serve(Portal)
+    issue, = [f for f in run_checks(url + "app/shop/") if f.kind.startswith("cors")]
+    assert issue.kind == "cors-credentials" and issue.url == url + "api/users"
+    assert issue.evidence.endswith(f"The same at:\n{url}api/orders")  # not /private, nor /broken, which hangs up
 
 
 def test_tls(serve, tmp_path):

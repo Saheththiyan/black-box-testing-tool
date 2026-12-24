@@ -155,8 +155,8 @@ class Client:
 
     def request(self, method, url, headers=None, login=True, redirects=5, wait=15, **kwargs):
         """Send one request. Follows redirects only while they stay on the target host. Gives up after wait seconds
-        of silence, or twice that in all."""
-        url = urljoin(self.target.url, url)
+        of silence, or twice that in all. The redirects it followed are in the response's history."""
+        url, history = urljoin(self.target.url, url), []
         while True:
             if not self.in_scope(url):
                 raise OutOfScope(url)
@@ -173,6 +173,7 @@ class Client:
             except ValueError as error:  # the library also reads the redirect address, which can be malformed
                 raise requests.exceptions.InvalidURL(str(error)) from None
             self._read_body(response, 2 * wait)
+            response.history = history
             location = response.headers.get("Location")
             if not (response.is_redirect and location and redirects):
                 return response
@@ -180,6 +181,7 @@ class Client:
             redirects -= 1
             if not self.in_scope(url):
                 return response
+            history = [*history, response]
             if response.status_code in (301, 302, 303) and method != "HEAD":
                 method = "GET"
                 kwargs.pop("data", None)

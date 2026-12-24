@@ -14,7 +14,10 @@ from ktscan import screenshots
 from ktscan.checks import CHECKS, Context
 from ktscan.issues import make
 from ktscan.net import Client, OutOfScope, Session, Stopped, parse_target
-from test_core import STRIPE, Weak, serve  # noqa: F401
+from test_core import STRIPE, Portal, Weak, serve  # noqa: F401
+
+
+cookies = dict(CHECKS)["Cookies"]
 
 
 @pytest.fixture(autouse=True)
@@ -102,6 +105,19 @@ def test_images_prove_the_issues(serve, shown):
         ("Set-Cookie", "sid=[value hidden]; Path=/", "found"), ("Cookie sid", "HttpOnly is not set", "absent")]
     assert ("Origin", "https://origin-check.example", "") in by_kind["cors-credentials"]
     assert ("Access-Control-Allow-Credentials", "true", "found") in by_kind["cors-credentials"]
+
+
+def test_cookie_is_shown_in_the_response_that_sets_it(serve, shown):
+    found, images = [], []
+    ctx = context(serve(Portal) + "app/shop/", Session.parse("sid=mysessionsecret"), found)
+    cookies(ctx)
+    gone = make("cookie-httponly", ctx.target.url, "Set-Cookie: old=[value hidden]", "test", param="old")
+    screenshots.take(ctx, [*found, gone], lambda f, image: images.append(f))
+    assert images == found and len(found) == 5  # no picture of a cookie that the site does not set
+    for finding, rows in zip(found, shown):
+        (_, value, _), absent = [row for row in rows if row[2]]
+        assert value.startswith(f"{finding.param}=[value hidden]") and absent[0] == f"Cookie {finding.param}"
+    assert "secret" not in repr(shown)
 
 
 def test_bad_certificate(serve, certificate, shown):
