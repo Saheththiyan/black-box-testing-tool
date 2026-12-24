@@ -1,4 +1,7 @@
+from django.conf import settings
+from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.views import LoginView, LogoutView
+from django.contrib.staticfiles.views import serve
 from django.urls import path
 
 from . import views
@@ -20,3 +23,5 @@ urlpatterns = [
     path("people/<int:pk>/", views.change_person, name="change-person"),
     path("people/<int:pk>/password/", views.set_password, name="set-password"),
 ]
+if settings.TRIAL:  # on a real server the web server sends these files
+    urlpatterns.append(path("static/<path:path>", login_not_required(serve), {"insecure": True}))

@@ -1,11 +1,13 @@
 import json
+import re
 from base64 import b64encode
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.views.defaults import server_error
 
 from ktscan.db import Database
 from ktscan.issues import make
@@ -80,7 +82,7 @@ class HubTest(TestCase):
         self.client.force_login(self.ann)
         for url in (reverse("people"), reverse("change-person", args=[self.ann.pk]),
                     reverse("set-password", args=[self.admin.pk])):
-            self.assertEqual(self.client.post(url, {"change": "admin"}).status_code, 403)
+            self.assertEqual(self.client.post(url, {"change": "admin"}).status_code, 404)
         self.ann.refresh_from_db()
         self.assertFalse(self.ann.is_staff)
 
@@ -98,6 +100,47 @@ class HubTest(TestCase):
         self.assertEqual((image.content, image["Content-Type"], image["X-Content-Type-Options"]),
                          (PNG, "image/png", "nosniff"))
 
+    def test_missing_pages_say_nothing(self):
+        def text(url):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 404)
+            return re.sub('value="[^"]+"', "", response.content.decode())  # the form token
+        self.assertIn("Page not found", text("/nothing/"))
+        self.client.force_login(self.bob)
+        lost = text("/nothing/")
+        for url in (f"/reports/{self.report.pk}/", "/reports/999/", "/people/"):
+            self.assertEqual(re.sub(' aria-current="page"', "", text(url)), lost, url)
+        strict = self.client_class(enforce_csrf_checks=True).post("/login/")
+        self.assertContains(strict, "This form has expired", status_code=403)
+        self.assertNotContains(strict, "Django", status_code=403)
+        self.assertIn("Something went wrong", server_error(RequestFactory().get("/")).content.decode())
+
+    def test_dashboard_counts_only_the_latest_finished_scan(self):
+        def scan(started, status="done", kinds=("exposed-git", "banner", "robots"), owner=self.ann):
+            data = exported() | {"started": started, "status": status}
+            data["issues"] = [issue for issue in data["issues"] if issue["kind"] in kinds]
+            return Report.load(owner, data)
+        Report.objects.all().delete()
+        first = scan("2026-01-01 10:00:00")
+        self.client.force_login(self.ann)
+        site, = self.client.get("/").context["sites"]
+        self.assertEqual((site, site.urgent, site.compared, site.new), (first, True, False, 0))
+        second = scan("2026-02-01 10:00:00", kinds=["robots"])
+        scan("2026-03-01 10:00:00", "failed", [])
+        site, = self.client.get("/").context["sites"]
+        self.assertEqual((site, site.urgent, site.new, site.gone), (second, False, 0, 2))
+        third = scan("2026-04-01 10:00:00", kinds=["exposed-git"])
+        page = self.client.get("/")
+        self.assertEqual([(r, r.new, r.gone) for r in page.context["urgent"]], [(third, 1, 1)])
+        self.assertContains(page, "1 not found again")
+        other = scan("2026-01-01 10:00:00", "stopped", [], self.bob)
+        self.client.force_login(self.admin)
+        page = self.client.get("/")
+        self.assertEqual((page.context["urgent"], page.context["others"]), ([third], [other]))
+        first_folder = self.client.get("/reports/").context["top"].folders[0]
+        self.assertEqual([r.started[5:7] for r in first_folder.reports], ["04", "03", "02", "01"])  # newest first
+        self.assertContains(page, "Stopped early")
+
     def test_folders_and_search(self):
         Report.load(self.bob, exported("https://b.example/"))
         self.client.force_login(self.admin)
@@ -113,7 +156,8 @@ class HubTest(TestCase):
         self.client.force_login(self.ann)
         page, banner = reverse("report", args=[self.report.pk]), self.report.issues.get(kind="banner")
         response = self.client.post(reverse("review", args=[self.git.pk]), {"state": "accepted", "note": f"Agreed {NASTY}"})
-        self.assertRedirects(response, f"{page}#issue-{self.git.pk}")
+        self.assertRedirects(response, f"{page}?open={self.git.pk}#issue-{self.git.pk}")
+        self.assertContains(self.client.get(response.url), "<details class=\"card issue\" id=\"issue-%d\" open>" % self.git.pk)
         self.client.post(reverse("review", args=[banner.pk]), {"state": "false-positive", "note": ""})
         self.client.post(reverse("review", args=[banner.pk]), {"state": "nonsense", "note": "x"})
         self.assertEqual({i.kind for i in self.client.get(page).context["issues"]}, {"exposed-git", "robots"})
@@ -130,7 +174,7 @@ class HubTest(TestCase):
         self.assertEqual({k: v for k, v in data.items() if k not in ("issues", "started")},
                          {k: v for k, v in original.items() if k not in ("issues", "started")})
         self.assertEqual(data["issues"][0]["screenshot"], b64encode(PNG).decode())
-        self.assertEqual(dict(self.client.get("/").context["counts"])["High"], 0)  # accepted, so no longer open
+        self.assertFalse(self.client.get("/").context["urgent"])  # accepted, so no longer open
 
     def test_bad_reports_are_refused(self):
         def broken(**issue):
@@ -173,6 +217,8 @@ class HubTest(TestCase):
         self.assertContains(self.client.get("/account/"), "was changed")  # and still logged in here
         page = self.client.post(reverse("add-token"), {"name": "laptop"})
         secret = page.context["secret"]
+        self.assertIn("script-src 'self'", page["Content-Security-Policy"])  # for the copy button, and only here
+        self.assertNotIn("script-src", self.client.get("/account/")["Content-Security-Policy"])
         self.assertNotContains(page, "autofocus")  # it would scroll the token out of sight
         token = Token.objects.get()
         self.assertEqual((token.owner, token.digest), (self.ann, Token.hash(secret)))

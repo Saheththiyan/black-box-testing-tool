@@ -1,3 +1,3 @@
 {% load hub %}<li><span>{% badge report.severity %}</span><span><a class="url" href="{% url 'report' report.pk %}">{{ report.url }}</a>
-{% if report.status == "stopped" or report.status == "failed" %}<span class="muted">· {{ report.get_status_display }}</span>{% endif %}</span>
-<span class="muted">{{ report.open }} open · {{ report.started }}</span></li>
+{% if report.unfinished %}<span class="error">· {{ report.get_status_display }}</span>{% endif %}</span>
+<span class="muted">{{ report.open }} open · {{ report.started|slice:":16" }}</span></li>

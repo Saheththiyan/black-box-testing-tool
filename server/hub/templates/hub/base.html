@@ -1,16 +1,21 @@
-{% load static %}<!DOCTYPE html>
+{% load static hub %}<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>{% block title %}{% endblock %} · KTScan Hub</title><link rel="stylesheet" href="{% static 'hub/hub.css' %}"></head>
-<body>
-{% if user.is_authenticated %}{% with here=request.resolver_match.url_name %}
-<nav class="bar"><div><strong>KTScan Hub</strong>
-<a href="{% url 'dashboard' %}"{% if here == "dashboard" %} aria-current="page"{% endif %}>Dashboard</a>
-<a href="{% url 'reports' %}"{% if here == "reports" or here == "report" %} aria-current="page"{% endif %}>Reports</a>
-{% if user.is_staff %}<a href="{% url 'people' %}"{% if here == "people" or here == "set-password" %} aria-current="page"{% endif %}>People</a>{% endif %}
-<a href="{% url 'account' %}"{% if here == "account" or here == "add-token" %} aria-current="page"{% endif %}>Account</a>
-<form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Log out {{ user.username }}</button></form></div></nav>
-{% endwith %}{% endif %}
-<main>
+<title>{% block title %}{% endblock %} · KTScan Hub</title><link rel="icon" href="{% static 'hub/logo.svg' %}">
+<link rel="stylesheet" href="{% static 'hub/hub.css' %}"></head>
+{% if user.is_authenticated %}{% with here=request.resolver_match.url_name %}<body class="inside">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="side"><a class="brand" href="{% url 'dashboard' %}"><img src="{% static 'hub/logo.svg' %}" width="30" height="30" alt="">KTScan Hub</a>
+<nav aria-label="Main">
+<a href="{% url 'dashboard' %}"{% if here == "dashboard" %} aria-current="page"{% endif %}>{% icon "dashboard" %}Dashboard</a>
+<a href="{% url 'reports' %}"{% if here == "reports" or here == "report" %} aria-current="page"{% endif %}>{% icon "reports" %}Reports</a>
+{% if user.is_staff %}<a href="{% url 'people' %}"{% if here == "people" or here == "set-password" %} aria-current="page"{% endif %}>{% icon "people" %}People</a>{% endif %}
+<a href="{% url 'account' %}"{% if here == "account" or here == "add-token" %} aria-current="page"{% endif %}>{% icon "account" %}Account</a></nav>
+<form method="post" action="{% url 'logout' %}">{% csrf_token %}<span class="who"><b>{{ user.username }}</b>
+<span class="muted">{% if user.is_staff %}Administrator{% else %}Member{% endif %}</span></span>
+<button class="quiet" aria-label="Log out" title="Log out">{% icon "logout" %}</button></form></header>
+{% endwith %}{% else %}<body class="gate">{% endif %}
+<main id="main">
+{% if not user.is_authenticated %}<p class="brand"><img src="{% static 'hub/logo.svg' %}" width="44" height="44" alt="">KTScan Hub</p>{% endif %}
 {% for message in messages %}<p class="message {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}
 {% block main %}{% endblock %}
 </main></body></html>

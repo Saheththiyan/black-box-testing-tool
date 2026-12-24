@@ -1,2 +1,2 @@
-{% for folder in place.folders %}<details open><summary>{{ folder.name }}</summary>{% include "hub/folder.html" with place=folder %}</details>{% endfor %}
+{% load hub %}{% for folder in place.folders %}<details open><summary>{% icon "folder" %}<span>{{ folder.name }}</span> <span class="count">{{ folder.total }}</span></summary>{% include "hub/folder.html" with place=folder %}</details>{% endfor %}
 {% if place.reports %}<ul>{% for report in place.reports %}{% include "hub/line.html" %}{% endfor %}</ul>{% endif %}

@@ -6,11 +6,11 @@ from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 from django.contrib.auth.models import User
-from django.core.exceptions import PermissionDenied
 from django.db.models import Count, Max, Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.http import urlencode
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
@@ -18,7 +18,8 @@ from ktscan import report as shared
 from ktscan.scoring import SEVERITIES, severity_for
 
 from .forms import IssueForm, PersonForm, TokenForm
-from .models import ISSUE_FIELDS, Issue, Report, Token
+from .middleware import POLICY
+from .models import ISSUE_FIELDS, UNFINISHED, Issue, Report, Token
 
 State = Issue.State
 REAL = ~Q(issues__state=State.FALSE_POSITIVE)
@@ -31,7 +32,8 @@ def _issues(user):
 def _listed(user):
     """Reports with what a list shows about each."""
     found = Report.visible_to(user).select_related("owner").defer("coverage", "technologies", "pages").annotate(
-        open=Count("issues", filter=Q(issues__state=State.OPEN)), top=Max("issues__score", filter=REAL))
+        open=Count("issues", filter=Q(issues__state=State.OPEN)), top=Max("issues__score", filter=REAL)).order_by(
+        *Report._meta.ordering)  # counting drops the usual order
     for report in found:
         report.severity = severity_for(report.top or 0)
     return found
@@ -40,11 +42,29 @@ def _listed(user):
 # Reports
 
 def dashboard(request):
-    counts = dict(_issues(request.user).filter(state=State.OPEN).order_by().values_list("severity").annotate(Count("pk")))
-    found = _listed(request.user)
+    """Each site once, as its latest finished scan found it, so that older reports do not count. The same address scanned
+    by two people is two sites, because one of them may have seen less, for example without a login."""
+    scans = {}
+    for report in Report.visible_to(request.user).select_related("owner").only("url", "started", "status", "owner__username"):
+        scans.setdefault((report.owner_id, report.url), []).append(report)
+    # The latest scan and the one before it. A scan that did not finish is used only if there is no other.
+    sites = [[r for r in found if r.status not in UNFINISHED][:2] or found[:1] for found in scans.values()]
+    issues = {report.pk: {} for pair in sites for report in pair}
+    for pk, severity, state, *place in Issue.objects.filter(report__in=issues).values_list(
+            "report", "severity", "state", "kind", "url", "param"):
+        issues[pk][tuple(place)] = severity, state
+    for latest, *before in sites:
+        now, old = issues[latest.pk], issues[before[0].pk] if before else {}
+        is_open = [severity for severity, state in now.values() if state == State.OPEN]
+        latest.counts = [(severity, is_open.count(severity)) for severity in SEVERITIES]
+        latest.urgent = "Critical" in is_open or "High" in is_open
+        latest.compared = bool(before)
+        latest.new = sum(place not in old and state == State.OPEN for place, (_, state) in now.items()) if before else 0
+        latest.gone = sum(place not in now and state != State.FALSE_POSITIVE for place, (_, state) in old.items())
+    latest = sorted((pair[0] for pair in sites), key=lambda r: [count for _, count in r.counts], reverse=True)
     return render(request, "hub/dashboard.html", {
-        "counts": [(severity, counts.get(severity, 0)) for severity in SEVERITIES], "total": len(found),
-        "recent": found[:8]})
+        "sites": latest, "urgent": [r for r in latest if r.urgent], "others": [r for r in latest if not r.urgent],
+        "new": sum(r.new for r in latest), "severities": SEVERITIES})
 
 
 @dataclass
@@ -56,6 +76,10 @@ class Folder:
     @property
     def folders(self):
         return list(self.inside.values())
+
+    @property
+    def total(self):
+        return len(self.reports) + sum(folder.total for folder in self.folders)
 
 
 def reports(request):
@@ -88,6 +112,7 @@ def report(request, pk):
     shown = [i for i in issues if (i.state == state if state else i.state != State.FALSE_POSITIVE)]
     for issue in shown:  # these functions escape everything that came from the scanned site
         issue.evidence_html = mark_safe(shared.evidence_html({"kind": issue.kind, "evidence": issue.evidence}))
+        issue.opened = str(issue.pk) == request.GET.get("open")
     return render(request, "hub/report.html", {
         "report": found, "issues": shown, "filters": filters, "state": state, "states": State.choices,
         "counts": [(severity, sum(i.severity == severity for i in shown)) for severity in SEVERITIES],
@@ -131,8 +156,8 @@ def review(request, pk):
     else:
         messages.error(request, "Not saved. " + " ".join(text for texts in form.errors.values() for text in texts))
     state = request.POST.get("showing", "")
-    return redirect(reverse("report", args=[issue.report_id]) + (f"?state={state}" if state in State.values else "")
-                    + f"#issue-{issue.pk}")
+    query = ({"state": state} if state in State.values else {}) | {"open": issue.pk}
+    return redirect(f"{reverse('report', args=[issue.report_id])}?{urlencode(query)}#issue-{issue.pk}")
 
 
 def screenshot(request, pk):
@@ -166,7 +191,10 @@ def add_token(request):
     form = TokenForm(request.POST)
     if not form.is_valid():
         return _account(request, token=form)
-    return _account(request, secret=Token.issue(request.user, form.cleaned_data["name"]))
+    response = _account(request, secret=Token.issue(request.user, form.cleaned_data["name"]))
+    # For the copy button. Never do this on a page with text from a scanned site.
+    response["Content-Security-Policy"] = POLICY + "; script-src 'self'"
+    return response
 
 
 @require_POST
@@ -180,7 +208,7 @@ def admins_only(view):
     @wraps(view)
     def check(request, *args, **kwargs):
         if not request.user.is_staff:
-            raise PermissionDenied
+            raise Http404  # says no more than for a page that does not exist
         return view(request, *args, **kwargs)
     return check
 
@@ -188,6 +216,7 @@ def admins_only(view):
 @admins_only
 def people(request):
     form = PersonForm(request.POST or None)
+    form.fields["username"].widget.attrs.pop("autofocus", None)  # it would scroll past the message at the top
     if request.method == "POST" and form.is_valid():
         messages.success(request, f"{form.save().username} can now log in. Give them the password over a safe channel, "
                                   "and ask them to change it.")

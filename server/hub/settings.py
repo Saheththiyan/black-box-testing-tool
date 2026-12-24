@@ -11,7 +11,8 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))  # reports use the same code as the desktop app
 
-DEBUG = os.environ.get("KTSCAN_HUB_DEV") == "1"
+TRIAL = os.environ.get("KTSCAN_HUB_DEV") == "1"
+DEBUG = False  # never: its error pages show settings, code and addresses
 ALLOWED_HOSTS = os.environ.get("KTSCAN_HUB_HOSTS", "localhost,127.0.0.1").split(",")
 
 # Outside the repo, so reports are never committed.
@@ -53,8 +54,11 @@ AUTH_PASSWORD_VALIDATORS = [
 ] + [{"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 12}}]
 LOGIN_URL, LOGIN_REDIRECT_URL, LOGOUT_REDIRECT_URL = "login", "dashboard", "login"
 SESSION_COOKIE_AGE = 12 * 60 * 60  # reports can hold live passwords, so nobody stays logged in for weeks
-SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not TRIAL
 CSRF_COOKIE_HTTPONLY = True
 
 STATIC_URL = "static/"
+LOGGING = {"version": 1, "disable_existing_loggers": False,  # errors go to the console, as visitors see no details
+           "handlers": {"console": {"class": "logging.StreamHandler"}},
+           "root": {"handlers": ["console"], "level": "WARNING"}}
 USE_TZ, TIME_ZONE = True, "UTC"

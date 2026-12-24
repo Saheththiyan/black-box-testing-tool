@@ -2,7 +2,7 @@
 {% block main %}<h1>Reports</h1>
 <form class="row" method="get" role="search"><input class="grow" type="search" name="q" value="{{ wanted }}"
 aria-label="Search reports" placeholder="Search by address, folder{% if user.is_staff %}, person{% endif %} or issue">
-<button>Search</button>{% if wanted %}<a href="{% url 'reports' %}">Show all</a>{% endif %}</form>
+<button class="primary">Search</button>{% if wanted %}<a class="button" href="{% url 'reports' %}">Show all</a>{% endif %}</form>
 <p class="muted">{% if total %}{{ total }} report{{ total|pluralize }}. Folders are arranged in the desktop app.
 {% elif wanted %}Nothing matches “{{ wanted }}”.{% else %}There are no reports yet.{% endif %}</p>
 {% if total %}<div class="tree card">{% include "hub/folder.html" with place=top %}</div>{% endif %}{% endblock %}

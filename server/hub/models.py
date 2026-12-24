@@ -13,6 +13,7 @@ from ktscan.scoring import SEVERITIES
 # What the desktop app exports for each issue. Everything but the screenshot, which is large.
 ISSUE_FIELDS = ("kind", "title", "category", "url", "param", "evidence", "confidence", "cwe", "fix", "vector", "score",
                 "severity", "source")
+UNFINISHED = ("running", "stopped", "failed")  # these scans may have missed issues
 
 
 class Report(models.Model):
@@ -28,6 +29,10 @@ class Report(models.Model):
 
     class Meta:
         ordering = ["-started", "-id"]
+
+    @property
+    def unfinished(self):
+        return self.status in UNFINISHED
 
     @classmethod
     def visible_to(cls, user):

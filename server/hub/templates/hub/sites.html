@@ -1,0 +1,7 @@
+{% load hub %}<div class="card scroll"><table class="sites"><thead><tr><th>Site</th>{% for severity in severities %}<th class="n{% if forloop.counter > 2 %} minor{% endif %}">{{ severity }}</th>{% endfor %}<th>Since the scan before</th><th>Latest scan</th></tr></thead><tbody>
+{% for report in sites %}<tr><td><a class="url" href="{% url 'report' report.pk %}">{{ report.url }}</a>
+{% if user.is_staff %}<br><span class="muted">{{ report.owner.username }}</span>{% endif %}</td>
+{% for severity, count in report.counts %}<td class="n{% if forloop.counter > 2 %} minor{% endif %}" data-name="{{ severity }}">{% if count %}{% badge severity count %}{% else %}<span class="muted">0</span>{% endif %}</td>{% endfor %}
+<td>{% if not report.compared %}<span class="muted">First scan</span>{% elif report.new or report.gone %}{% if report.new %}<b>{{ report.new }} new</b>{% endif %}{% if report.new and report.gone %}, {% endif %}{% if report.gone %}{{ report.gone }} not found again{% endif %}{% else %}<span class="muted">No change</span>{% endif %}</td>
+<td class="when">{{ report.started|slice:":16" }}{% if report.unfinished %}<br><span class="error">{{ report.get_status_display }}</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>

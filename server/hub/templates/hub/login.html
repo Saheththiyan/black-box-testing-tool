@@ -1,5 +1,5 @@
 {% extends "hub/base.html" %}{% block title %}Log in{% endblock %}
-{% block main %}<h1>KTScan Hub</h1>
-<form class="card fields" method="post">{% csrf_token %}{{ form.as_p }}
-<input type="hidden" name="next" value="{{ next }}"><button class="primary">Log in</button></form>
+{% block main %}<div class="card"><h1>Log in</h1><p class="muted">Your team's security reports, in one place.</p>
+<form method="post">{% csrf_token %}{% include "hub/fields.html" %}
+<input type="hidden" name="next" value="{{ next }}"><button class="primary">Log in</button></form></div>
 <p class="muted">Forgot your password? Ask an administrator to set a new one.</p>{% endblock %}
