@@ -99,12 +99,22 @@ def _list(items, more=0):
             + (f"<li>…and {more} more</li>" if more > 0 else "") + "</ul>")
 
 
+def _tools_html(runs):
+    """The extra tools that were run on this scan, as tools.run and ToolJob describe them."""
+    if not runs:
+        return ""
+    return "<h3>Extra tools</h3>" + "".join(
+        f"<p><strong>{escape(run['tool'])}</strong>: {escape(run['text'])}</p><pre>{escape(run['command'])}</pre>"
+        + (_list(run["gaps"]) if run["gaps"] else "") for run in runs)
+
+
 def coverage_html(scan):
     """What was checked and what was not, so that a short list of issues is not mistaken for a clean site."""
-    manual = f"<h3>Needs testing by hand</h3><p>No automated scan can judge these:</p>{_list(MANUAL)}"
-    if not scan["coverage"]:
+    coverage = json.loads(scan["coverage"] or "{}")
+    manual = (f"{_tools_html(coverage.get('tools', []))}<h3>Needs testing by hand</h3>"
+              f"<p>No automated scan can judge these:</p>{_list(MANUAL)}")
+    if "checks" not in coverage:
         return f"<p>Not recorded for this scan.</p>{manual}"
-    coverage = json.loads(scan["coverage"])
     deep = coverage.get("deep")
     done = [name for name, result in coverage["checks"].items() if result == "Done"]
     missed = [f"{name}: {result}" for name, result in coverage["checks"].items() if result != "Done"]

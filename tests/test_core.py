@@ -229,8 +229,8 @@ def test_tls(serve, tmp_path):
 def test_demo_site_shows_every_issue(serve):
     kinds = {f.kind for url in (serve(demo_site.Bakery), serve(demo_site.Bakery, demo_site.certificate()))
              for f in run_checks(url)}
-    # These need the internet, port 443 or a certificate that is trusted.
-    assert set(RULES) - kinds == {"eol", "outdated", "http-no-redirect", "cert-expiring"}
+    # These need the internet, port 443, a certificate that is trusted or one of the extra tools.
+    assert set(RULES) - kinds == {"eol", "outdated", "http-no-redirect", "cert-expiring", "open-port", "found-path"}
 
 
 def test_scoring_and_catalogue():

@@ -39,7 +39,7 @@ WIDTH, HEIGHT = 1280, 900
 MAX_REQUESTS, MAX_SECONDS, MAX_WAIT = 300, 25, 3  # for one page; the last is for each request
 
 # Issues that can be seen by opening the address.
-ON_PAGE = {"exposed-env", "exposed-git", "exposed-status", "listing", "login-http", "no-https", "robots"}
+ON_PAGE = {"exposed-env", "exposed-git", "exposed-status", "found-path", "listing", "login-http", "no-https", "robots"}
 # The header whose absence is the issue.
 ABSENT = {"csp-missing": "Content-Security-Policy", "hsts-missing": "Strict-Transport-Security",
           "framing": "X-Frame-Options", "nosniff-missing": "X-Content-Type-Options",

@@ -4,7 +4,7 @@ import threading
 import requests
 from PySide6.QtCore import QObject, Signal
 
-from . import screenshots, zap
+from . import screenshots, tools, zap
 from .checks import CHECKS, Context
 from .lookup import Lookup
 from .net import Client, OutOfScope, Stopped, join
@@ -73,6 +73,19 @@ def explain(error):
     return f"The request failed: {error}"
 
 
+def connect(ctx):
+    """Open the entered address, or say why it cannot be tested."""
+    try:
+        home = ctx.home
+    except requests.RequestException as error:
+        raise ScanError(ctx.client.session.redact(explain(error))) from None
+    location = home.headers.get("Location", "")
+    if home.is_redirect and not ctx.client.in_scope(join(home.url, location)):
+        raise ScanError(f"This address redirects to {location}, a different host. "
+                        "Scan that address instead if you are authorised to test it.")
+    return home
+
+
 class ChecksJob(ThreadJob):
     """The Python checks that run when a URL is scanned."""
 
@@ -104,14 +117,7 @@ class ChecksJob(ThreadJob):
     def _run_checks(self, ctx, found, checks):
         session = self.client.session
         self.progress.emit(0, len(CHECKS), "Connecting")
-        try:
-            home = ctx.home
-        except requests.RequestException as error:
-            raise ScanError(session.redact(explain(error))) from None
-        location = home.headers.get("Location", "")
-        if home.is_redirect and not self.client.in_scope(join(home.url, location)):
-            raise ScanError(f"This address redirects to {location}, a different host. "
-                            "Scan that address instead if you are authorised to test it.")
+        home = connect(ctx)
         for number, (label, check) in enumerate(CHECKS):
             self.progress.emit(number, len(CHECKS), label)
             self.log.emit(f"{label}…")
@@ -190,6 +196,68 @@ class ScreenshotJob(ThreadJob):
             raise ScanError(messages[-1])
         self.screenshot.emit(self.wanted, images[0])
         return "Screenshot saved."
+
+
+class ToolJob(ThreadJob):
+    """Runs one of the extra tools and adds what it finds to a scan. Its coverage is this run only."""
+
+    def __init__(self, tool, scan_id, target, session, rate, values, nvd_key=""):
+        super().__init__(f"tool-{tool}", tools.TOOLS[tool].title, scan_id)
+        self.tool, self.values, self.rate = tool, values, rate
+        self.lookup = Lookup(nvd_key, self.stopping, self.log.emit)
+        self.client = Client(target, session, rate, self.stopping)
+
+    def work(self):
+        redact = self.client.session.redact
+        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit, self.lookup)
+        command = tools.command_text(self.tool, self.values, self.client.target, self.rate, bool(self.client.session))
+        text = "Stopped early."
+        try:
+            if self.tool != "ports":  # a port scan does not need the site to work
+                connect(ctx)
+                site = tools.site_of(ctx)
+                command = tools.command_text(self.tool, self.values, site, self.rate, bool(tools.login_for(ctx, site)))
+            text = redact(tools.run(self.tool, ctx, self.values, self.rate, self.progress.emit))
+            return text
+        except ScanError as error:
+            text = str(error)
+            raise
+        except (tools.ToolError, requests.RequestException, OutOfScope, OSError) as error:
+            text = redact(str(error))
+            raise ScanError(text) from None
+        finally:
+            self.coverage.emit({"tool": self.title, "command": redact(command), "text": text,
+                                "gaps": list(dict.fromkeys(ctx.gaps))})
+
+
+class TemplatesJob(ThreadJob):
+    """Downloads the templates that nuclei needs."""
+
+    def __init__(self):
+        super().__init__("templates", "nuclei templates", 0)
+
+    def work(self):
+        self.progress.emit(0, 0, "Downloading the nuclei templates")
+        try:
+            return tools.download_templates(self.stopping)
+        except (tools.ToolError, OSError) as error:
+            raise ScanError(str(error)) from None
+
+
+class WordCount(ThreadJob):
+    """Counts the words in a wordlist, which can take seconds for a big one."""
+    counted = Signal(int, int)  # words, and how many were left out because they are risky
+
+    def __init__(self, path):
+        super().__init__("words", "Word count", 0)
+        self.path = path
+
+    def work(self):
+        try:
+            usable, risky = tools.read_words(self.path, self.stopping)
+        except ValueError as error:
+            raise ScanError(str(error)) from None
+        self.counted.emit(len(usable), risky)
 
 
 class SessionTest(ThreadJob):

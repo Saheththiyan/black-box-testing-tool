@@ -4,13 +4,14 @@ from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
                                QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import report, zap
+from .. import report, tools, zap
 from ..issues import Finding
 from ..net import Session, parse_target
-from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest
+from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest, TemplatesJob, ToolJob
 from . import theme
 from .issues_page import IssuesPage
 from .pages import HistoryPage, OverviewPage, SettingsPage
+from .tools_page import ToolsPage
 from .widgets import button, label, row
 
 
@@ -29,7 +30,8 @@ class Window(QMainWindow):
 
         self.overview, self.issues = OverviewPage(), IssuesPage(self.db.screenshot)
         self.history, self.preferences = HistoryPage(), SettingsPage(self.settings)
-        self.pages = {"overview": self.overview, "issues": self.issues, "history": self.history,
+        self.tools = ToolsPage(self.settings)
+        self.pages = {"overview": self.overview, "issues": self.issues, "tools": self.tools, "history": self.history,
                       "settings": self.preferences}
         self.stack = QStackedWidget()
         for page in self.pages.values():
@@ -62,6 +64,12 @@ class Window(QMainWindow):
                                (self.history.folder_deleted, self.db.delete_folder),
                                (self.history.moved, self.db.move)):
             signal.connect(lambda *values, action=action: self._arrange(action, *values))
+        self.tools.run_clicked.connect(self._run_tool)
+        self.tools.stop_clicked.connect(lambda: self.runner.cancel_all())
+        self.tools.templates_wanted.connect(self._download_templates)
+        for signal in (self.preferences.changed, self.url.textChanged, self.login_toggle.toggled, self.cookie.textChanged,
+                       self.header.textChanged):
+            signal.connect(self._describe_tools)
         self.preferences.changed.connect(self.apply_theme)
         self.runner.changed.connect(self._sync)
         QApplication.styleHints().colorSchemeChanged.connect(lambda: self.apply_theme())
@@ -157,6 +165,8 @@ class Window(QMainWindow):
         self.stack.setCurrentWidget(self.pages[name])
         if name == "history":
             self._load_history()
+        elif name == "tools":
+            self._describe_tools()
 
     def _load_history(self):
         self.history.load(self.db.scans(), self.db.folders())
@@ -285,11 +295,12 @@ class Window(QMainWindow):
         self.test_button.setEnabled(True)
         self._login_note(message, "good" if status == "done" else "error")
 
-    def _take_screenshot(self, finding_id):
+    def _inputs_for_scan(self):
+        """The target and session, if they are for the open scan and testing it is allowed. Otherwise says why not."""
         scan = self.db.scan(self.scan_id)
         inputs = self._inputs()
         if not inputs:
-            return
+            return None
         try:
             same = inputs[0].host == parse_target(scan["url"]).host
         except ValueError:
@@ -298,6 +309,63 @@ class Window(QMainWindow):
             return self._show_message("The address above is a different site. Open this scan again from History.")
         if not self.authorised.isChecked():
             return self._show_message("Tick the authorisation box first: this sends requests to the target.")
+        return inputs
+
+    def _describe_tools(self):
+        try:
+            target = parse_target(self.url.text())
+        except ValueError:
+            target = None
+        login = self.login_toggle.isChecked() and bool(self.cookie.text().strip() or self.header.text().strip())
+        self.tools.show_for(target, self.preferences.rate.value(), login)
+
+    def _run_tool(self, key):
+        if self.runner.current or self.retake:
+            return self._show_message("Something else is running. Wait for it to finish, or stop it.")
+        if not self.scan_id:
+            return self._show_message("Scan the site first, or open one of its scans from History. What the tools find "
+                                      "is added to that scan.")
+        inputs = self._inputs_for_scan()
+        if not inputs:
+            return
+        (target, session), card, rate = inputs, self.tools.cards[key], self.preferences.rate.value()
+        values = card.values()
+        try:
+            tools.commands(key, values, target, rate)
+        except ValueError as error:
+            return self._show_message(str(error))
+        where = target.host if key == "ports" else target.origin
+        answer = QMessageBox.warning(
+            self, f"Run {card.tool.title}",
+            f"{card.tool.title} sends many requests to {where}. The owner's monitoring can notice them, and they can "
+            f"slow the site down.\n\nOnly run it if your permission covers it.\n\nRun it against {where}?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        job = ToolJob(key, self.scan_id, target, session, rate, values, self.preferences.nvd_key.text().strip())
+        job.log.connect(self.overview.log.appendPlainText)
+        job.finding.connect(lambda finding: self._store(self.db.add_finding, job.scan_id, finding))
+        job.technology.connect(lambda *tech: self._store(self.db.add_technology, job.scan_id, *tech))
+        job.coverage.connect(lambda run: self._store(self.db.add_tool_run, job.scan_id, run))
+        # The scan keeps its own status: a tool that fails does not make the scan a failed one.
+        job.finished.connect(lambda status, message: card.finished(status, f"{where}: {message}"))
+        self._start_tool(job, card)
+
+    def _download_templates(self):
+        job, card = TemplatesJob(), self.tools.cards["nuclei"]
+        job.finished.connect(card.finished)
+        self._start_tool(job, card)
+
+    def _start_tool(self, job, card):
+        job.progress.connect(card.progress)
+        job.finished.connect(lambda *_: self.refresh_timer.start())
+        self.runner.submit(job)
+        self.refresh()
+
+    def _take_screenshot(self, finding_id):
+        inputs = self._inputs_for_scan()
+        if not inputs:
+            return
         issue = next(f for f in self.db.findings(self.scan_id) if f["id"] == finding_id)
         finding = Finding(**{name: issue[name] for name in Finding.__dataclass_fields__})
         self.retake = job = ScreenshotJob(self.scan_id, *inputs, self.preferences.rate.value(), finding)
@@ -377,9 +445,12 @@ class Window(QMainWindow):
         self.scan_button.setText("Stop" if running else "Scan")
         self.scan_button.setEnabled(running or self.authorised.isChecked())
         self.url.setEnabled(not running)
+        self.tools.set_running(self.runner.current.key if running else "")
+        self._describe_tools()  # also turns the Run buttons on or off
 
     def closeEvent(self, event):
         self.runner.cancel_all()
+        self.tools.stop_counting()
         if self.retake:
             self.retake.stop()
         event.accept()

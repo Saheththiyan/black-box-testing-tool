@@ -40,6 +40,7 @@ HEADERS, COOKIES = "Missing or weak headers", "Cookies"
 DISCLOSURE, TLS = "Information disclosure", "Encryption"
 OUTDATED, VULNERABLE = "Deprecated version", "Known vulnerable component"
 CONTENT = "Page content"
+PORTS = "Open ports"
 
 _WEAK = "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:A/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N"
 _CLICK = "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:A/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N"
@@ -122,6 +123,10 @@ RULES = {
     "no-integrity": Rule("Outside script is loaded without an integrity check", CONTENT,
                          "Add integrity and crossorigin attributes to the script tag, or host the script yourself. "
                          "Scripts that change often, such as analytics, cannot use this.", "CWE-353", _WEAK),
+    "open-port": Rule("Port is open", PORTS,
+                      "Close the port, or let only the addresses that need it through the firewall."),
+    "found-path": Rule("Address found by guessing its name", DISCLOSURE,
+                       "Remove it if it is not needed, or restrict who can open it."),
     "tls-old": Rule("Outdated TLS version is accepted", TLS, "Accept only TLS 1.2 and TLS 1.3.", "CWE-327", _NETWORK),
 }
 
