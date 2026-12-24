@@ -11,9 +11,6 @@ THEMES = {
     "dark": dict(window="#111716", panel="#19211f", raised="#212b28", line="#2f3b38", text="#e6edeb", muted="#9aaba6",
                  accent="#4fc7b1", accent_hover="#6ad6c2", on_accent="#08201b", selected="#23403a", danger="#ff8a80"),
 }
-# Background and text colour of each severity badge. Every pair has at least 4.5:1 contrast.
-SEVERITY = {"Critical": ("#8f1239", "#ffffff"), "High": ("#c2320a", "#ffffff"), "Medium": ("#f2b705", "#2b2000"),
-            "Low": ("#1f66b0", "#ffffff"), "Info": ("#5c6b67", "#ffffff")}
 
 ICONS = {
     "overview": '<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/>',

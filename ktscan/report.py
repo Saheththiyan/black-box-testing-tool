@@ -1,12 +1,11 @@
-"""Exports one scan as a printable HTML page or as JSON."""
+"""Exports one scan as a printable HTML page or as JSON. The web app in server/ uses this too, so it must not need Qt."""
 import json
 import re
 from base64 import b64encode
 from html import escape
 
 from .db import ACCESS
-from .scoring import SEVERITIES, severity_for, version_of
-from .ui.theme import SEVERITY
+from .scoring import SEVERITIES, SEVERITY, severity_for, version_of
 
 STYLE = """
 body { font: 15px/1.5 system-ui, sans-serif; color: #17211e; max-width: 900px; margin: 40px auto; padding: 0 20px; }
@@ -16,7 +15,7 @@ h1 { font-size: 26px; margin-bottom: 4px; } h2 { font-size: 19px; margin-top: 36
 .issue { border: 1px solid #d9e0dd; border-radius: 10px; padding: 16px 18px; margin: 14px 0; }
 .issue p { margin: 8px 0; } .issue h3 { margin-top: 8px; break-after: avoid; }
 pre { background: #f4f6f5; border-radius: 7px; padding: 10px 12px; white-space: pre-wrap; font-size: 13px; }
-h2 ~ h3 { margin-top: 16px; }
+h2 ~ h3 { margin-top: 16px; } .note { white-space: pre-line; }
 .shot { display: block; max-width: 100%; border: 1px solid #d9e0dd; border-radius: 7px; margin: 10px 0; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; } tr { break-inside: avoid; }
 th, td { border-bottom: 1px solid #d9e0dd; padding: 7px 10px 7px 0; text-align: left; vertical-align: top; }
@@ -38,7 +37,7 @@ def to_json(scan, findings, technologies, pages, screenshots={}):
     }, indent=2, ensure_ascii=False)
 
 
-def _badge(severity, text):
+def badge(severity, text):
     background, color = SEVERITY[severity]
     return f'<span class="badge" style="background:{background};color:{color}">{escape(text)}</span>'
 
@@ -47,12 +46,12 @@ def _badge(severity, text):
 CVE_LINE = re.compile(r"^ *([\d.]+|n/a)  (CVE-\d{4}-\d+)  (.*)$", re.M)
 
 
-def _evidence(f):
+def evidence_html(f):
     cves = CVE_LINE.findall(f["evidence"]) if f["kind"] == "known-cves" else []
     if not cves:
         return f"<pre>{escape(f['evidence'])}</pre>"
     rows = "".join(
-        f"<tr><td>{score if score == 'n/a' else _badge(severity_for(float(score)), score)}</td>"
+        f"<tr><td>{score if score == 'n/a' else badge(severity_for(float(score)), score)}</td>"
         f'<td><a href="https://nvd.nist.gov/vuln/detail/{cve}" target="_blank" rel="noreferrer">{cve}</a></td>'
         f"<td>{escape(text)}</td></tr>" for score, cve, text in cves)
     return (f"<p>{escape(CVE_LINE.split(f['evidence'])[0].strip())}</p><table><thead><tr><th>Score</th><th>CVE</th>"
@@ -67,13 +66,17 @@ def _issue(f, image):
               if f["vector"] else "")
     shot = (f'<img class=shot alt="Screenshot of the evidence" src="data:image/png;base64,{b64encode(image).decode()}">'
             if image else "")
-    return (f"<section class=issue>{_badge(f['severity'], score)}<h3>{escape(f['title'])}</h3>"
+    review = ""
+    if "state" in f.keys():  # only the web app keeps these
+        note = f"<br>{escape(f['note'])}" if f["note"] else ""
+        review = f"<p class=note><strong>Status:</strong> {escape(f['state'])}{note}</p>"
+    return (f"<section class=issue>{badge(f['severity'], score)}<h3>{escape(f['title'])}</h3>"
             f"<p class=url>{escape(f['url'])}{param}</p><p class=muted>{meta}</p>"
-            f"{_evidence(f)}{shot}"
+            f"{evidence_html(f)}{shot}{review}"
             f"<p><strong>How to fix:</strong> {escape(f['fix'])}</p>{vector}</section>")
 
 
-def _pages(pages):
+def pages_html(pages):
     """One list, or in a logged-in scan one for each way a page was reached."""
     groups = {}
     for page in pages:
@@ -96,7 +99,7 @@ def _list(items, more=0):
             + (f"<li>…and {more} more</li>" if more > 0 else "") + "</ul>")
 
 
-def _coverage(scan):
+def coverage_html(scan):
     """What was checked and what was not, so that a short list of issues is not mistaken for a clean site."""
     manual = f"<h3>Needs testing by hand</h3><p>No automated scan can judge these:</p>{_list(MANUAL)}"
     if not scan["coverage"]:
@@ -123,10 +126,12 @@ def _coverage(scan):
             + (f"<p>Addresses that were not checked:</p>{skipped}" if skipped else "") + manual)
 
 
-def to_html(scan, findings, technologies, pages, screenshots={}):
+def to_html(scan, findings, technologies, pages, screenshots={}, false_positives=0):
     """Everything from the scanned site is escaped, and its URLs are shown as text rather than links."""
-    counts = " ".join(_badge(s, f"{s} {sum(f['severity'] == s for f in findings)}") for s in SEVERITIES)
+    counts = " ".join(badge(s, f"{s} {sum(f['severity'] == s for f in findings)}") for s in SEVERITIES)
     tech = "".join(f"<li>{escape(t['name'])} {escape(t['version'])}</li>" for t in technologies)
+    removed = (f"<p class=muted>{false_positives} issue(s) judged to be false positives are not listed.</p>"
+               if false_positives else "")
     unfinished = ("<p><strong>This scan did not finish, so this report is incomplete.</strong></p>"
                   if scan["status"] in ("stopped", "failed") else "")
     return f"""<!DOCTYPE html>
@@ -139,8 +144,8 @@ def to_html(scan, findings, technologies, pages, screenshots={}):
 <p class="muted">This is an automated scan. It cannot reliably find business-logic or access-control flaws, so a short
 list does not mean the site is secure. Items marked Unconfirmed need checking by hand.</p>
 <h2>Technologies</h2>{f'<ul>{tech}</ul>' if tech else '<p>None identified.</p>'}
-<h2>Pages checked</h2>{_pages(pages)}
-<h2>Coverage</h2>{_coverage(scan)}
-<h2>Issues</h2>{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}
+<h2>Pages checked</h2>{pages_html(pages)}
+<h2>Coverage</h2>{coverage_html(scan)}
+<h2>Issues</h2>{removed}{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}
 </body></html>
 """

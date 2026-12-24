@@ -3,6 +3,9 @@ from cvss import CVSS2, CVSS3, CVSS4
 from cvss.exceptions import CVSSError
 
 SEVERITIES = ["Critical", "High", "Medium", "Low", "Info"]
+# Background and text colour of each severity badge. Every pair has at least 4.5:1 contrast.
+SEVERITY = {"Critical": ("#8f1239", "#ffffff"), "High": ("#c2320a", "#ffffff"), "Medium": ("#f2b705", "#2b2000"),
+            "Low": ("#1f66b0", "#ffffff"), "Info": ("#5c6b67", "#ffffff")}
 
 
 def severity_for(score):

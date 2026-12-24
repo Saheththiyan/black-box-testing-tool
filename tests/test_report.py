@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from dataclasses import replace
 
 from ktscan.db import Database
@@ -21,6 +23,22 @@ def test_reports():
     assert "did not finish" not in page and parsed["status"] == "running"
     db.set_status(scan_id, "stopped")
     assert "did not finish" in to_html(db.scan(scan_id), [], [], [])
+
+
+def test_review_from_the_web_app():
+    db = Database(":memory:")
+    scan_id = db.new_scan("https://a.example/")
+    db.add_finding(scan_id, make("banner", "https://a.example/", "x", "test"))
+    findings = [dict(f) | {"state": "Accepted risk", "note": "Agreed <b>today</b>"} for f in db.findings(scan_id)]
+    page = to_html(db.scan(scan_id), findings, [], [], false_positives=2)
+    assert "Accepted risk<br>Agreed &lt;b&gt;today&lt;/b&gt;" in page and "2 issue(s) judged to be false" in page
+    page = to_html(db.scan(scan_id), db.findings(scan_id), [], [])
+    assert "Status:" not in page and "judged to be" not in page
+
+
+def test_report_code_does_not_need_qt():
+    code = "import sys, ktscan.report; sys.exit(any(name.startswith('PySide6') for name in sys.modules))"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
 def test_cves_are_a_table_with_links():

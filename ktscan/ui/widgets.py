@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor, QFontDatabase, QPainter
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea,
                                QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from .theme import SEVERITY
+from ..scoring import SEVERITY
 
 
 def label(text="", name="", wrap=False):
