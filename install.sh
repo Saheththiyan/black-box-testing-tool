@@ -11,6 +11,7 @@ ENTRY="$SHARE/applications/ktscan.desktop"
 COMMAND=/usr/local/bin/ktscan
 OLD=black-box-testing-tool  # the name before KTScan
 LIBRARIES=(python3-venv libglib2.0-0 libfontconfig1 libwayland-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libdbus-1-3 fonts-dejavu-core xvfb)
+TOOLS=(nmap rustscan ffuf dirb nuclei wordlists)  # optional, for the Tools page
 SUDO=sudo; [[ $EUID -eq 0 ]] && SUDO=""
 
 ask() {
@@ -23,7 +24,7 @@ ask() {
 
 uninstall() {
     ask "Remove KTScan's program files, command and menu entry?" || exit 0
-    rm -rf -- "$DATA_DIR/venv" "$DATA_DIR/app"
+    rm -rf -- "$DATA_DIR/venv" "$DATA_DIR/app" "$DATA_DIR/nuclei"
     rm -f -- "$ENTRY"
     [[ -L "$COMMAND" ]] && $SUDO rm -f -- "$COMMAND"
     echo "Removed. System packages were left installed."
@@ -59,13 +60,31 @@ download() {
     mv -- "$APP_DIR.new" "$APP_DIR"
 }
 
+install_tools() {
+    local tool
+    for tool in "${TOOLS[@]}"; do
+        $SUDO apt-get install -y "$tool" \
+            || echo "NOTE: $tool could not be installed here. KTScan works without it, and its Tools page says so."
+    done
+    if command -v nuclei >/dev/null; then
+        echo "Downloading the templates of nuclei from its GitHub…"
+        mkdir -p -m 700 "$DATA_DIR/nuclei"
+        # In a home of its own, so that your settings and templates for nuclei are neither used nor changed.
+        env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME HOME="$DATA_DIR/nuclei" \
+            nuclei -update-templates -no-color </dev/null \
+            || echo "NOTE: the templates could not be downloaded. Press Download templates on the Tools page later."
+    fi
+    echo "For more wordlists you can install SecLists, which takes about 1.9 GB: sudo apt install seclists"
+}
+
 main() {
-    local action=install argument here=""
+    local action=install argument here="" with_tools=0
     for argument in "$@"; do
         case "$argument" in
             --yes) ASSUME_YES=1 ;;
+            --tools) with_tools=1 ;;
             --uninstall) action=uninstall ;;
-            *) echo "Usage: install.sh [--yes] [--uninstall]"; exit 2 ;;
+            *) echo "Usage: install.sh [--yes] [--tools] [--uninstall]"; exit 2 ;;
         esac
     done
     [[ "$action" == uninstall ]] && { uninstall; exit 0; }
@@ -85,6 +104,11 @@ main() {
     echo "  2. put KTScan and its Python environment in $DATA_DIR"
     echo "  3. add the ktscan command and an applications menu entry"
     ask "Continue?" || exit 0
+    # --yes answers only the question above.
+    if [[ $with_tools == 0 && "${ASSUME_YES:-}" != 1 ]] \
+        && ask "Also install the optional extra tools, about 400 MB (${TOOLS[*]})?"; then
+        with_tools=1
+    fi
 
     $SUDO apt-get update
     $SUDO apt-get install -y "${LIBRARIES[@]}"
@@ -113,6 +137,7 @@ Icon=security-high
 Terminal=false
 Categories=Security;Network;
 ENTRY_END
+    [[ $with_tools == 1 ]] && install_tools
 
     echo
     echo "Done. Type ktscan in a terminal, or start KTScan from the applications menu."
