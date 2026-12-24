@@ -107,8 +107,9 @@ TOOLS = {
         {"-b": None, "-f": None, "-i": None, "-N": "[0-9]{3}", "-t": None, "-w": None}),
     "nuclei": Tool(
         "nuclei", "nuclei",
-        "Tests for thousands of known flaws, using templates written by its community. Some of them send harmless "
-        "attack strings. Templates that change data, guess passwords or contact other sites are left out. "
+        "Tests for thousands of known flaws, using templates written by its community. Many of them send test "
+        "attacks. Templates known to change data, guess passwords or contact other sites are left out, but KTScan "
+        "cannot promise that it recognises all of them. "
         "Uses the login if there is one.",
         (Option("severity", "Severity", "low,medium,high,critical",
                 (("Low and above", "low,medium,high,critical"), ("Medium and above", "medium,high,critical"),
@@ -374,7 +375,8 @@ _PATHS = re.compile(r"^[ \t]*(?:- )?path:(.*(?:\n[ \t]*(?:- .*|#.*)?(?=\n|\Z))*)
 _OTHER_HOST = re.compile(r"^\s*@(?:Host|tls-sni)\b|self-contained: true", re.M | re.I)
 _READS = {"GET", "HEAD", "OPTIONS", "POST"}
 _CHANGES = {"PUT", "DELETE", "PATCH", "PURGE", "MOVE", "COPY", "MKCOL"}
-_ON_SITE = ("/", "{{BaseURL}}", "{{RootURL}}")
+# RootURL has no slash at its end, so what follows could still change the host: {{RootURL}}@other.example
+_ON_SITE = re.compile(r"/|\{\{BaseURL\}\}|\{\{RootURL\}\}(?=[/?#]|$)")
 
 
 def stays_on_site(template):
@@ -394,10 +396,10 @@ def stays_on_site(template):
         if first:  # written in another way, so it cannot be judged
             return False
         items = [item.removeprefix("- ").strip("\"' ") for item in items if item and item[0] != "#"]
-        if not all(item.startswith(_ON_SITE[1:]) for item in items):
+        if any(item.startswith("/") for item in items):  # only raw requests are written like this
             return False
         addresses += items
-    return bool(addresses) and all(address.startswith(_ON_SITE) and not _risky(address) for address in addresses)
+    return bool(addresses) and all(_ON_SITE.match(address) and not _risky(address) for address in addresses)
 
 
 # Running

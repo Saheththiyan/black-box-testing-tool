@@ -335,10 +335,12 @@ class Window(QMainWindow):
         except ValueError as error:
             return self._show_message(str(error))
         where = target.host if key == "ports" else target.origin
+        attacks = ("\n\nIt also sends real test attacks. Templates known to change data are left out, but one that is "
+                   "not recognised could still change something on the site." if key == "nuclei" else "")
         answer = QMessageBox.warning(
             self, f"Run {card.tool.title}",
             f"{card.tool.title} sends many requests to {where}. The owner's monitoring can notice them, and they can "
-            f"slow the site down.\n\nOnly run it if your permission covers it.\n\nRun it against {where}?",
+            f"slow the site down.{attacks}\n\nOnly run it if your permission covers it.\n\nRun it against {where}?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return

@@ -436,6 +436,8 @@ GOOD = "id: a\n\ninfo:\n  name: A\n  reference:\n    - https://x.example\n\nhttp
 @pytest.mark.parametrize("template, stays", [
     (GOOD + '      - "{{BaseURL}}/.git/config"\n      - "{{RootURL}}/x"\n\n    matchers:\n      - "http://word"\n', True),
     (GOOD + "      - '{{BaseURL}}/logout?next=x'\n", False), (GOOD + '      - "https://api.example/x"\n', False),
+    (GOOD + '      - "{{RootURL}}"\n      - "{{BaseURL}}?a=1"\n', True), (GOOD + '      - "/a"\n', False),
+    (GOOD + '      - "{{RootURL}}@other.example/"\n', False), (GOOD + '      - "{{RootURL}}.other.example"\n', False),
     (GOOD + '      - "{{BaseURL}}/a"\n      - "{{found}}"\n', False), (GOOD + '      - "http://{{Host}}:81"\n', False),
     (GOOD.replace("GET", "DELETE") + '      - "{{BaseURL}}/a"\n', False), ("id: a\ninfo:\n  name: x\n", False),
     ("self-contained: true\n" + GOOD + '      - "{{BaseURL}}/a"\n', False),
@@ -557,6 +559,17 @@ def test_a_run_is_confirmed_and_goes_to_its_own_scan(window, serve, fake, wordli
     html = (tmp_path / "r.html").read_text()
     assert "<h3>Extra tools</h3><p><strong>ffuf</strong>: Finished. 2" in html and "-fc 500" in html
     assert SECRET not in html and "Security headers" in html
+
+
+def test_only_nuclei_is_announced_as_an_attack(window, wordlist, monkeypatch):
+    asked = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: asked.append(args[2]) or QMessageBox.StandardButton.No)
+    window.scan_id = window.db.new_scan("http://a.example/")
+    window.url.setText("http://a.example/")
+    window.authorised.setChecked(True)
+    window._run_tool("ports")
+    window._run_tool("nuclei")
+    assert ["test attacks" in text for text in asked] == [False, True]
 
 
 def test_stopping_a_tool_leaves_the_scan_complete(window, serve, fake, monkeypatch):

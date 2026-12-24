@@ -78,12 +78,12 @@ The **Tools** page runs well-known command-line tools against the open scan and 
 2. Open **Tools**, change the settings if you want, and check the command that is shown. KTScan remembers the settings, and **Restore defaults** resets them.
 3. Press **Run** and confirm the target. **Stop** ends the tool and keeps what it found.
 
-- **They are louder than a normal scan.** Run them only if your permission covers it. nuclei sends real, though harmless, attack strings.
+- **They are louder than a normal scan.** Run them only if your permission covers it. nuclei sends real test attacks, and although KTScan leaves out the templates known to change data, it cannot promise to recognise all of them.
 - They stay on the host of the scan. ffuf, dirb and nuclei obey the request limit from **Settings**; the port scan has its own speed. If a site is behind a CDN, a port scan reaches the CDN's servers.
 - **More flags** accepts only flags that cannot change the target, write files or lift the limits.
 - **Wordlists:** choose one from `/usr/share/wordlists`, `/usr/share/dirb` or `/usr/share/seclists` (`sudo apt install seclists`, about 1.9 GB), or your own. Words that could log out or delete something are left out.
 - KTScan requests each address that ffuf or dirb finds again, and leaves it out if a made-up address gets the same answer.
-- nuclei runs without its callback server, and without templates that change data, guess passwords, overload the server or contact other sites. Its templates are downloaded once, from GitHub; press **Update templates** to refresh them.
+- nuclei runs without its callback server, and without templates known to change data, guess passwords, overload the server or contact other sites. Its templates are downloaded once, from GitHub; press **Update templates** to refresh them.
 - In a logged-in scan, ffuf and nuclei use the login. dirb always runs logged out, because it can take a login only on its command line, where other users of the computer could see it.
 - Ubuntu does not package RustScan and nuclei. KTScan shows which tools are missing and how to install them.
 
