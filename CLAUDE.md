@@ -18,13 +18,18 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
 .venv/bin/python -m ktscan                                     # run the app from source
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest           # all tests
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/test_core.py::test_name   # one test
+python3 tests/demo_site.py                                     # an insecure site to scan, on ports 8000 and 8443
 ```
+
+Run from source, the app opens the user's real scans and settings. Set `XDG_DATA_HOME` and `XDG_CONFIG_HOME` to other folders to try things without touching them.
 
 KTScan Hub, the web app in `server/`, has its own small environment without Qt:
 
 ```bash
 python3 -m venv .venv-hub && .venv-hub/bin/pip install -r server/requirements.txt
 .venv-hub/bin/python server/manage.py test hub
+.venv-hub/bin/python server/manage.py test hub.tests.HubTest.test_name    # one test
+.venv-hub/bin/python server/manage.py makemigrations --check     # CI fails if a model change has no migration
 export KTSCAN_HUB_DEV=1                                          # to try it without HTTPS, on your own computer only
 .venv-hub/bin/python server/manage.py migrate
 .venv-hub/bin/python server/manage.py createsuperuser            # the first administrator
@@ -73,7 +78,7 @@ Models: `Report` (one scan, with its owner and folder path), `Issue` (one findin
 - Accounts are disabled, never deleted. Upload tokens are stored as hashes, and are shown once.
 
 Still open:
-- Phase 4: nothing accepts tokens yet. The upload is one way, over HTTPS, and a token can do nothing else. Uploading a report again must keep the hub's statuses and notes, so reports need the desktop's scan `uid` here. Limit the size of uploads. `Report.load` does not check the shape of `coverage`, `technologies` and `pages`, which `report.py` relies on; `coverage` can also hold only `tools`. The README and Settings say that scans stay on this computer, which must then be changed.
+- Phase 4: nothing accepts tokens yet. The upload is one way, over HTTPS, and a token can do nothing else. Uploading a report again must keep the hub's statuses and notes, so reports need the desktop's scan `uid` here. `report.to_json` leaves out both the `uid` and the folder. Limit the size of uploads. `Report.load` does not check the shape of `coverage`, `technologies` and `pages`, which `report.py` relies on; `coverage` can also hold only `tools`. The README and Settings say that scans stay on this computer, which must then be changed.
 - Statuses and notes do not carry over to the next scan of the same site, so a false positive comes back as open.
 - Phase 5: Docker Compose behind Caddy, backups, VPN and certificate, a limit on password guessing, HSTS, and the static files. The database is not encrypted.
 
@@ -95,7 +100,7 @@ Rules:
 
 ## Tests
 
-- `tests/test_screenshots.py` and one test in `test_ui.py` need Xvfb, and Chromium or Google Chrome.
+- `tests/test_screenshots.py` and one test in `test_ui.py` need Xvfb, and Chromium or Google Chrome. Without them they fail, they are not skipped.
 - `tests/test_tools.py` uses small stand-ins that print saved output of the real tools. Each real tool also has a test, which is skipped if it is not installed.
 - Tests start local `http.server` handlers and never touch the internet.
 - `tests/conftest.py` autouse fixture redirects `db.DATA_DIR` to tmp and makes `lookup.requests.get` raise, so lookups are offline.
