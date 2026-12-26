@@ -74,7 +74,7 @@ def test_scan_filter_rescore_and_history(window, serve):
     issues.search.clear()
     window.go("history")
     assert window.history.tree.topLevelItem(0).text(4) == "Complete"
-    window.history.deleted.emit(window.scan_id)
+    window.history.deleted.emit([window.scan_id])
     assert not window.db.scans() and issues.model.rowCount() == 0
 
 
@@ -235,6 +235,33 @@ def test_a_login_never_reaches_a_second_host(window):
     window.url.setText("http://a.example http://b.example")
     window.scan_button.click()
     assert "belongs to one site" in window.message.text() and not window.db.scans()
+
+
+def test_several_scans_are_deleted_at_once(window, serve, monkeypatch):
+    asked, db, history = [], window.db, window.history
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *args: asked.append(args[2]) or QMessageBox.StandardButton.Yes)
+    for name in "abc":
+        db.set_status(db.new_scan(f"https://{name}.example/"), "done")
+    db.add_folder("Client", None)
+    db.add_folder("Other", None)
+    window.url.setText(serve(Weak))
+    window.scan_button.click()
+    window.go("history")
+
+    def select(*texts):
+        history.tree.clearSelection()
+        for item in history._items():
+            item.setSelected(item.text(0) in texts)
+    select("Client", "Other")
+    assert not history.delete_button.isEnabled()
+    select("https://a.example/", "https://b.example/", "Client", window.url.text())
+    history.delete_button.click()
+    assert "these 3 scans" in asked[0] and "folders are kept" in asked[0]
+    assert {s["url"] for s in db.scans()} == {"https://c.example/", window.url.text()} and len(db.folders()) == 2
+    assert "running or waiting" in window.message.text()
+    window.runner.cancel_all()
+    wait_for(lambda: not window.runner.current)
 
 
 def test_too_many_sites(window):

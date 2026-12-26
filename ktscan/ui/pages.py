@@ -124,7 +124,7 @@ class FolderTree(QTreeWidget):
 
 class HistoryPage(Page):
     opened = Signal(int)
-    deleted = Signal(int)
+    deleted = Signal(list)  # scan ids
     folder_added = Signal(str, object)  # name, parent folder id or None
     folder_renamed = Signal(int, str)
     folder_deleted = Signal(int)
@@ -155,7 +155,7 @@ class HistoryPage(Page):
         self.move_menu = QMenu(self.move_button)
         self.move_menu.aboutToShow.connect(self._fill_move_menu)
         self.move_button.setMenu(self.move_menu)
-        self.delete_button = button("Delete", self._delete)
+        self.delete_button = button("Delete", self._delete, tip="Hold Ctrl or Shift to select several scans")
         self.open_button = button("Open", lambda: self._open(self.tree.selectedItems()[0]), "primary")
         self.box.addWidget(self.empty)
         self.box.addWidget(self.tree, 1)
@@ -202,7 +202,7 @@ class HistoryPage(Page):
         kinds = [item.data(0, KIND) for item in self.tree.selectedItems()]
         self.open_button.setEnabled(kinds == ["scan"])
         self.rename_button.setEnabled(kinds == ["folder"])
-        self.delete_button.setEnabled(len(kinds) == 1)
+        self.delete_button.setEnabled("scan" in kinds or len(kinds) == 1)
         self.move_button.setEnabled(bool(kinds))
 
     def _open(self, item):
@@ -254,14 +254,20 @@ class HistoryPage(Page):
             self.move_menu.addAction(path.replace("&", "&&"), lambda f=folder_id: self._move(f))
 
     def _delete(self):
-        item = self.tree.selectedItems()[0]
-        folder = item.data(0, KIND) == "folder"
-        question = (f"Delete the folder {item.text(0)}? Everything in it moves up a level. No scans are deleted."
-                    if folder else
-                    f"Delete this scan of {item.text(0)} and all its issues? This cannot be undone.")
-        answer = QMessageBox.question(self, "Delete folder" if folder else "Delete scan", question)
+        items = self.tree.selectedItems()
+        scans = [item for item in items if item.data(0, KIND) == "scan"]
+        ids = [item.data(0, ID) for item in scans or items]  # now, because the list can be loaded again meanwhile
+        if not scans:
+            question = f"Delete the folder {items[0].text(0)}? Everything in it moves up a level. No scans are deleted."
+        elif len(scans) == 1:
+            question = f"Delete this scan of {scans[0].text(0)} and all its issues? This cannot be undone."
+        else:
+            question = f"Delete these {len(scans)} scans and all their issues? This cannot be undone."
+        if scans and len(items) > len(scans):
+            question += " The selected folders are kept."
+        answer = QMessageBox.question(self, "Delete scans" if scans else "Delete folder", question)
         if answer == QMessageBox.StandardButton.Yes:
-            (self.folder_deleted if folder else self.deleted).emit(item.data(0, ID))
+            self.deleted.emit(ids) if scans else self.folder_deleted.emit(ids[0])
 
 
 class SettingsPage(Page):

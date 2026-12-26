@@ -32,7 +32,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
 4. At the end of a scan, KTScan takes a screenshot for each issue that can be shown. You can view, retake or remove it.
 5. Press **Export report** to save the scan, with its screenshots, as HTML (print it from a browser to get a PDF) or JSON.
-6. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Deleting a folder moves its contents up a level and never deletes scans.
+6. Scans are saved automatically. In **History**, sort them into folders and subfolders by dragging them or with **Move to**. Hold Ctrl or Shift to select several scans and delete them together. Deleting a folder moves its contents up a level and never deletes scans.
 
 **Logged-in scan** (optional): paste a cookie or `Authorization` header, then press **Test session**. It is sent only to the target host and is never saved. Use a test account.
 

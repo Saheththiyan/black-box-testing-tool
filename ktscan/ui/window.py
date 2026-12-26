@@ -58,7 +58,7 @@ class Window(QMainWindow):
         self.issues.screenshot_wanted.connect(self._take_screenshot)
         self.issues.screenshot_removed.connect(self._remove_screenshot)
         self.history.opened.connect(self.open_scan)
-        self.history.deleted.connect(self._delete_scan)
+        self.history.deleted.connect(self._delete_scans)
         for signal, action in ((self.history.folder_added, self.db.add_folder),
                                (self.history.folder_renamed, self.db.rename_folder),
                                (self.history.folder_deleted, self.db.delete_folder),
@@ -377,11 +377,14 @@ class Window(QMainWindow):
         self.refresh()
         self.go("overview")
 
-    def _delete_scan(self, scan_id):
-        if any(job and job.scan_id == scan_id for job in [self.runner.current, *self.runner.queue]):
-            return self._show_message("This scan is still running. Stop it before deleting it.")
-        self.db.delete_scan(scan_id)
-        if scan_id == self.scan_id:
+    def _delete_scans(self, scan_ids):
+        busy = {job.scan_id for job in [self.runner.current, *self.runner.queue] if job}
+        for scan_id in scan_ids:
+            if scan_id not in busy:
+                self.db.delete_scan(scan_id)
+        self._show_message("A scan that is running or waiting cannot be deleted. Stop it first."
+                           if busy.intersection(scan_ids) else "")
+        if self.scan_id in scan_ids and self.scan_id not in busy:
             self.scan_id = None
             self.refresh()
         self._load_history()
