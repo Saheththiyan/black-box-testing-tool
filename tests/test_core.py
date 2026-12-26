@@ -242,6 +242,10 @@ def test_several_addresses():
     for text in ("https://a.example/my b.example", "a.example b.example", "https://a.example,https://b.example", ""):
         with pytest.raises(ValueError):  # a space in an address must not start a scan of another host
             parse_targets(text)
+    five = " ".join(f"https://{n}.example" for n in "abcde")
+    assert len(parse_targets(f"{five} https://a.example/")) == 5  # a repeated address does not count
+    with pytest.raises(ValueError, match="up to 5 addresses at once. This list has 6"):
+        parse_targets(f"{five} https://f.example")
 
 
 def test_scoring_and_catalogue():

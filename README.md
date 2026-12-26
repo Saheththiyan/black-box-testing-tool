@@ -26,7 +26,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 
 ## Use
 
-1. Enter a URL, or several with spaces between them, each starting with `http://` or `https://`. They are scanned one after another, and each gets its own results and report. To run more in the same scan, tick any of the [extra tools](#extra-tools-optional) or the [deep scan](#deep-scan-optional-off-by-default).
+1. Enter a URL, or up to 5 with spaces between them, each starting with `http://` or `https://`. They are scanned one after another, and each gets its own results and report. To run more in the same scan, tick any of the [extra tools](#extra-tools-optional) or the [deep scan](#deep-scan-optional-off-by-default).
 2. Press **Scan**. The app follows links on the same host and checks each page it finds, up to 100 by default (change this in **Settings**). Unless you turn on the deep scan, it never submits forms. It skips links that look like they log out or delete something.
    To test an API, enter the address of its OpenAPI or Swagger description in JSON, such as `https://example.com/openapi.json`. KTScan then requests the addresses in it that need no values and do not look like they change something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.

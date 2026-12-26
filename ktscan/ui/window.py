@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
 
 from .. import report, tools, zap
 from ..issues import Finding
-from ..net import Session, parse_target, parse_targets
+from ..net import MAX_TARGETS, Session, parse_target, parse_targets
 from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest, TemplatesJob
 from . import theme
 from .issues_page import IssuesPage
@@ -101,7 +101,8 @@ class Window(QMainWindow):
         box = QVBoxLayout(bar)
         box.setContentsMargins(26, 14, 26, 14)
         box.setSpacing(10)
-        self.url = QLineEdit(placeholderText="https://example.com, or several addresses with spaces between them", clearButtonEnabled=True)
+        self.url = QLineEdit(clearButtonEnabled=True, placeholderText="https://example.com, or up to "
+                                                                      f"{MAX_TARGETS} addresses with spaces between them")
         self.url.setAccessibleName("URL to scan")
         self.url.textEdited.connect(self._url_edited)
         self.url.returnPressed.connect(self._scan_or_stop)

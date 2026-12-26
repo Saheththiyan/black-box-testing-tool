@@ -237,6 +237,12 @@ def test_a_login_never_reaches_a_second_host(window):
     assert "belongs to one site" in window.message.text() and not window.db.scans()
 
 
+def test_too_many_sites(window):
+    window.url.setText(" ".join(f"http://{n}.example" for n in "abcdef"))
+    window.scan_button.click()
+    assert "up to 5 addresses" in window.message.text() and not window.db.scans()
+
+
 def test_a_pasted_list_keeps_its_lines_apart(window):
     QApplication.clipboard().setText("https://a.example/\nhttps://b.example/\n")
     window.url.clear()

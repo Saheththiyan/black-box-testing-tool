@@ -15,6 +15,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) ktscan"
 MAX_BODY = 2 * 1024 * 1024
+MAX_TARGETS = 5  # they run one after another, so a long list would take many hours
 HOST_RE = re.compile(r"(?!-)[a-z0-9_-]{1,63}(?<!-)(\.(?!-)[a-z0-9_-]{1,63}(?<!-))*\.?")
 
 
@@ -98,7 +99,10 @@ def parse_target(text):
 
 def parse_targets(text):
     """Every address in the text. Each must start with its scheme, so that a space inside one cannot add another host."""
-    return list(dict.fromkeys(map(parse_target, re.split(r",?\s+(?=https?://)", text.strip(), flags=re.I))))
+    targets = list(dict.fromkeys(map(parse_target, re.split(r",?\s+(?=https?://)", text.strip(), flags=re.I))))
+    if len(targets) > MAX_TARGETS:
+        raise ValueError(f"You can scan up to {MAX_TARGETS} addresses at once. This list has {len(targets)}.")
+    return targets
 
 
 @dataclass(frozen=True)
