@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from ktscan import zap
 from ktscan.db import Database
+from ktscan.net import parse_targets
 from ktscan.ui.window import Window
 from test_core import Strict, Weak, serve  # noqa: F401
 from test_crawl import Members
@@ -203,3 +204,41 @@ def test_export(window, serve, tmp_path):
     assert (tmp_path / "r.json").read_text().startswith("{")
     window.export_report(tmp_path / "missing" / "r.html")
     assert "Could not save" in window.message.text()
+
+
+def test_several_sites(window, serve):
+    first, second = serve(Weak), serve(Strict)
+    window.preferences.pages.setValue(1)
+    window.url.setText(f"{first} {second}")
+    window.scan_button.click()
+    states = {s["url"]: s["status"] for s in window.db.scans()}
+    assert states == {first: "running", second: "queued"} and window.scan_button.text() == "Stop"
+    wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive(), 40)
+    scans = {s["url"]: s for s in window.db.scans()}
+    assert {s["status"] for s in scans.values()} == {"done"}
+    assert window.scan_id == scans[second]["id"] and "Site 2 of 2: Finished" in window.overview.status.text()
+    assert all(f["url"].startswith(url) for url in scans for f in window.db.findings(scans[url]["id"]))
+    assert len(window.db.findings(scans[first]["id"])) > len(window.db.findings(scans[second]["id"]))
+
+
+def test_stop_ends_the_waiting_scans_too(window, serve):
+    window.url.setText(f"{serve(Weak)} {serve(Strict)}")
+    window.scan_button.click()
+    window.scan_button.click()
+    wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive())
+    assert [s["status"] for s in window.db.scans()] == ["stopped"] * 2
+
+
+def test_a_login_never_reaches_a_second_host(window):
+    window.login_toggle.setChecked(True)
+    window.cookie.setText("sid=abcdefgh")
+    window.url.setText("http://a.example http://b.example")
+    window.scan_button.click()
+    assert "belongs to one site" in window.message.text() and not window.db.scans()
+
+
+def test_a_pasted_list_keeps_its_lines_apart(window):
+    QApplication.clipboard().setText("https://a.example/\nhttps://b.example/\n")
+    window.url.clear()
+    window.url.paste()
+    assert [t.host for t in parse_targets(window.url.text())] == ["a.example", "b.example"]

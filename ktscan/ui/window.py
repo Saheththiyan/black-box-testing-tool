@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
 
 from .. import report, tools, zap
 from ..issues import Finding
-from ..net import Session, parse_target
+from ..net import Session, parse_target, parse_targets
 from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest, TemplatesJob
 from . import theme
 from .issues_page import IssuesPage
@@ -101,7 +101,7 @@ class Window(QMainWindow):
         box = QVBoxLayout(bar)
         box.setContentsMargins(26, 14, 26, 14)
         box.setSpacing(10)
-        self.url = QLineEdit(placeholderText="https://example.com", clearButtonEnabled=True)
+        self.url = QLineEdit(placeholderText="https://example.com, or several addresses with spaces between them", clearButtonEnabled=True)
         self.url.setAccessibleName("URL to scan")
         self.url.textEdited.connect(self._url_edited)
         self.url.returnPressed.connect(self._scan_or_stop)
@@ -202,16 +202,18 @@ class Window(QMainWindow):
         self._show_message("")
 
     def _inputs(self):
-        """Read the target and session, or show what is wrong and return None."""
+        """Read the targets and session, or show what is wrong and return None."""
         try:
-            target = parse_target(self.url.text())
+            targets = parse_targets(self.url.text())
             session = Session.parse(self.cookie.text(), self.header.text()) if self.login_toggle.isChecked() \
                 else Session()
+            if session and len({target.host for target in targets}) > 1:
+                raise ValueError("A login belongs to one site, so scan the addresses on other hosts separately.")
         except ValueError as error:
             self._show_message(str(error))
             return None
         self._show_message("")
-        return target, session
+        return targets, session
 
     def _scan_or_stop(self):
         if self.runner.current:
@@ -219,27 +221,30 @@ class Window(QMainWindow):
         inputs = self._inputs()
         if not inputs:
             return
-        target, session = inputs
+        targets, session = inputs
         if self.deep.isChecked() and not zap.program():  # better now than at the end of the scan
             return self._show_message(f"{zap.MISSING} Or untick Deep scan.")
-        extra = self._ticked_tools(target)
+        extra = self._ticked_tools(targets)
         if extra is None:
             return
-        self.url.setText(target.url)
-        self.scan_id = self.db.new_scan(session.redact(target.url))
+        self.url.setText(" ".join(target.url for target in targets))
         self.overview.log.clear()
         self.issues.details.issue_id = None
-        job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value(),
-                        self.preferences.nvd_key.text().strip(), self.preferences.pages.value(),
-                        self.preferences.screenshots.isChecked(), self.deep.isChecked(), extra)
-        job.log.connect(self.overview.log.appendPlainText)
-        job.progress.connect(self._progress)
-        job.finished.connect(self._checks_finished)
-        self._submit(job)
+        ids = [self.db.new_scan(session.redact(target.url), "queued") for target in targets]
+        self.scan_id = ids[0]
+        for number, (scan_id, target) in enumerate(zip(ids, targets), 1):
+            job = ChecksJob(scan_id, target, session, self.preferences.rate.value(),
+                            self.preferences.nvd_key.text().strip(), self.preferences.pages.value(),
+                            self.preferences.screenshots.isChecked(), self.deep.isChecked(), extra)
+            place = f"Site {number} of {len(targets)}: " if len(targets) > 1 else ""
+            job.log.connect(self.overview.log.appendPlainText)
+            job.progress.connect(lambda done, total, text, place=place: self._progress(done, total, place + text))
+            job.finished.connect(lambda status, text, job=job, place=place: self._checks_finished(job, status, place + text))
+            self._submit(job)
         self.refresh()
         self.go("overview")
 
-    def _ticked_tools(self, target):
+    def _ticked_tools(self, targets):
         """The settings of each ticked tool, or None after showing why one of them cannot run."""
         extra = {}
         for key, tick in self.ticks.items():
@@ -249,7 +254,8 @@ class Window(QMainWindow):
             if not problem and key == "nuclei" and not tools.templates_version():
                 problem = "nuclei needs its templates first. Open Tools and press Download templates."
             try:
-                tools.commands(key, values, target, self.preferences.rate.value())
+                for target in targets:
+                    tools.commands(key, values, target, self.preferences.rate.value())
             except ValueError as error:
                 problem = problem or f"{tick.text()}: {error}"
             if problem:  # better now than in the middle of the scan
@@ -281,11 +287,16 @@ class Window(QMainWindow):
         self.overview.bar.setValue(done)
         self.overview.set_status(text)
 
-    def _checks_finished(self, status, message):
+    def _checks_finished(self, job, status, message):
         self.overview.set_status(message, "error" if status == "failed" else "muted")
         self.overview.log.appendPlainText(message)
         if status != "done":
             self.overview.bar.setValue(0)
+        # Follow the scans from site to site, but not while someone is reading the issues of this one.
+        waiting = next((other for other in self.runner.queue if other.key == job.key), None)
+        if waiting and self.scan_id == job.scan_id and self.stack.currentWidget() is self.overview:
+            self.scan_id = waiting.scan_id
+            self.refresh()
 
     def _test_session(self):
         inputs = self._inputs()
@@ -295,7 +306,8 @@ class Window(QMainWindow):
             return self._login_note("Paste a cookie or an Authorization header first.", "error")
         self.test_button.setEnabled(False)
         self._login_note("Testing…")
-        self.session_test = SessionTest(*inputs)
+        targets, session = inputs
+        self.session_test = SessionTest(targets[0], session)
         self.session_test.finished.connect(self._session_tested)
         self.session_test.start()
 
@@ -309,17 +321,19 @@ class Window(QMainWindow):
         inputs = self._inputs()
         if not inputs:
             return None
+        targets, session = inputs
         try:
-            same = inputs[0].host == parse_target(scan["url"]).host
+            host = parse_target(scan["url"]).host
         except ValueError:
-            same = False
-        if not same:
+            host = ""
+        target = next((target for target in targets if target.host == host), None)
+        if not target:
             return self._show_message("The address above is a different site. Open this scan again from History.")
-        return inputs
+        return target, session
 
     def _describe_tools(self):
         try:
-            target = parse_target(self.url.text())
+            target = parse_targets(self.url.text())[0]
         except ValueError:
             target = None
         login = self.login_toggle.isChecked() and bool(self.cookie.text().strip() or self.header.text().strip())
@@ -411,6 +425,9 @@ class Window(QMainWindow):
 
     def _sync(self):
         running = bool(self.runner.current)
+        if running and self.runner.current.key == "checks":
+            self.db.set_status(self.runner.current.scan_id, "running")
+            self._load_history()
         self.scan_button.setText("Stop" if running else "Scan")
         self.url.setEnabled(not running)
         self.tools.set_running(running)

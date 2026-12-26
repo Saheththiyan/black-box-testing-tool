@@ -70,12 +70,12 @@ class Database:
                 self.db.execute("UPDATE scans SET uid = ? WHERE id = ?", (str(uuid.uuid4()), row["id"]))
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS scans_uid ON scans (uid)")
             # Nothing is running yet, so these were cut off when the app closed.
-            self.db.execute("UPDATE scans SET status = 'stopped' WHERE status = 'running'")
+            self.db.execute("UPDATE scans SET status = 'stopped' WHERE status IN ('queued', 'running')")
 
-    def new_scan(self, url):
+    def new_scan(self, url, status="running"):
         now = datetime.now().isoformat(" ", "seconds")
-        return self.db.execute("INSERT INTO scans (url, authorised_at, uid, status) VALUES (?, ?, ?, 'running')",
-                               (url, now, str(uuid.uuid4()))).lastrowid
+        return self.db.execute("INSERT INTO scans (url, authorised_at, uid, status) VALUES (?, ?, ?, ?)",
+                               (url, now, str(uuid.uuid4()), status)).lastrowid
 
     def set_status(self, scan_id, status):
         self.db.execute("UPDATE scans SET status = ? WHERE id = ?", (status, scan_id))

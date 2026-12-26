@@ -5,10 +5,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLay
                                QProgressBar, QSpinBox, QStyle, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
                                QVBoxLayout)
 
-from ..db import ACCESS, DATA_DIR, STATUS
+from ..db import ACCESS, DATA_DIR
+from ..db import STATUS as SAVED
 from ..report import count as counted
 from ..scoring import SEVERITIES, severity_for
 from .widgets import Badge, Card, Page, button, label, row, text_box
+
+STATUS = {"queued": "Waiting"} | SAVED  # only this window can see a scan that has not started
 
 
 class OverviewPage(Page):
@@ -67,7 +70,7 @@ class OverviewPage(Page):
         self.box.addLayout(lower, 1)
 
     def load(self, scan, findings, technologies, pages):
-        unfinished = f"  ·  {STATUS[scan['status']]}" if scan and scan["status"] in ("stopped", "failed") else ""
+        unfinished = f"  ·  {STATUS[scan['status']]}" if scan and scan["status"] in ("queued", "stopped", "failed") else ""
         self.subtitle.setText(f"{scan['url']}  ·  started {scan['authorised_at']}{unfinished}" if scan else
                               "Enter a URL above to start your first scan.")
         for severity, count in self.counts.items():

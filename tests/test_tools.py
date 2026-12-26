@@ -385,6 +385,7 @@ def test_rustscan_feeds_nmap(fake, monkeypatch):
     args = nmap()[0]
     assert args[args.index("-p") + 1] == "8000,9100,43026" and args[-1] == "localhost" and "-sV" in args
     assert SECRET not in str(nmap()) + str(rustscan())
+    assert ctx.gaps == []  # port 8000 is the site itself
     first, second = found
     assert first.title == "Port 8000 is open (nginx)" and "nginx 1.18.0" in first.evidence and first.severity == "Info"
     assert second.param == "9100/tcp" and "a guess from the port number" in second.evidence
@@ -399,6 +400,13 @@ def test_software_that_the_scan_already_knows_is_not_looked_up_again(fake, monke
     monkeypatch.setattr(ctx.lookup, "assess", lambda *args: pytest.fail("looked up again"))
     run("ports", ctx, ports="own", list="8000,9100")
     assert not ctx.technologies and "nginx 1.18.0" in found[0].evidence
+
+
+def test_other_web_servers_are_named(fake):
+    fake("nmap", NMAP)
+    ctx, _ = context("https://127.0.0.1/shop/")
+    run("ports", ctx, ports="own", list="8000,9100")
+    assert any(gap.endswith("scan of their own: http://127.0.0.1:8000/") for gap in ctx.gaps)
 
 
 def test_nmap_alone_and_no_open_ports(fake):
@@ -475,6 +483,20 @@ def templates():
     (home / ".config/nuclei").mkdir(parents=True)
     (home / ".config/nuclei/.templates-config.json").write_text(json.dumps(
         {"nuclei-templates-directory": str(home / ".local/nuclei-templates"), "nuclei-templates-version": "v10"}))
+
+
+def test_templates_for_other_systems_are_left_out():
+    ctx, _ = context("http://a.example/")
+    values = settings("nuclei", without="cve2015")
+    assert tools.fit("nuclei", ctx, values) == values  # nothing was recognised, so nothing can be ruled out
+    ctx.known_software = [("WordPress", "6.0", ""), ("PHP", "", "")]
+    fitted = tools.fit("nuclei", ctx, values)
+    assert fitted["without"] == "cve2015,joomla,prestashop,magento,drupal" and "Joomla" in ctx.gaps[0]
+    command, = tools.commands("nuclei", fitted, parse_target("http://a.example/"), 10)
+    excluded = command[command.index("-exclude-tags") + 1].split(",")
+    assert "drupal" in excluded and "wordpress" not in excluded
+    chosen = settings("nuclei", tags="joomla")
+    assert tools.fit("nuclei", ctx, chosen) == chosen and tools.fit("ffuf", ctx, values) == values
 
 
 def test_nuclei_findings(serve, fake, templates):

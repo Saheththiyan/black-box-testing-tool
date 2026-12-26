@@ -11,7 +11,7 @@ from ktscan.checks import CHECKS, Context
 from ktscan.checks.disclosure import MAX_FOLDERS, _folders
 from ktscan.db import Database
 from ktscan.issues import RULES, make
-from ktscan.net import Client, OutOfScope, Session, parse_target
+from ktscan.net import Client, OutOfScope, Session, parse_target, parse_targets
 from ktscan.scoring import score_vector
 
 
@@ -233,6 +233,15 @@ def test_demo_site_shows_every_issue(serve):
     assert set(RULES) - kinds == {"eol", "outdated", "http-no-redirect", "cert-expiring", "open-port", "found-path",
                                  "firewall", "tls-weak-cipher", "tls-no-forward-secrecy", "tls-heartbleed", "tls-setting",
                                  "tls-weak-key", "wp-component", "wp-file", "wp-details", "wp-feature"}
+
+
+def test_several_addresses():
+    found = parse_targets(" https://a.example/x,  HTTP://b.example\nhttps://a.example/x https://a.example:8443 ")
+    assert [t.url for t in found] == ["https://a.example/x", "http://b.example/", "https://a.example:8443/"]
+    assert [t.url for t in parse_targets("a.example")] == ["https://a.example/"]
+    for text in ("https://a.example/my b.example", "a.example b.example", "https://a.example,https://b.example", ""):
+        with pytest.raises(ValueError):  # a space in an address must not start a scan of another host
+            parse_targets(text)
 
 
 def test_scoring_and_catalogue():

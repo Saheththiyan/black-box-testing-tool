@@ -65,7 +65,8 @@ def parse_target(text):
     if not text:
         raise ValueError("Enter a URL to scan.")
     if re.search(r"[\s\x00-\x1f\x7f\\]", text):
-        raise ValueError("The URL contains spaces or characters that are not allowed.")
+        raise ValueError("The URL contains spaces or characters that are not allowed. To scan several addresses, start "
+                         "each one with http:// or https://.")
     if "://" not in text:
         text = "https://" + text
     try:
@@ -93,6 +94,11 @@ def parse_target(text):
     path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=~-._")
     query = quote(parts.query, safe="/?%:@!$&'()*+,;=~-._[]")
     return Target(parts.scheme, host, port or {"http": 80, "https": 443}[parts.scheme], path, query)
+
+
+def parse_targets(text):
+    """Every address in the text. Each must start with its scheme, so that a space inside one cannot add another host."""
+    return list(dict.fromkeys(map(parse_target, re.split(r",?\s+(?=https?://)", text.strip(), flags=re.I))))
 
 
 @dataclass(frozen=True)

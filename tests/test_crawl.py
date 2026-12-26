@@ -1,10 +1,11 @@
 import http.server
+import json
 
 import pytest
 
 from ktscan.checks import CHECKS, Context, each_page
 from ktscan.checks.content import page_content
-from ktscan.checks.crawl import LIMIT, NEEDS_LOGIN, REPEATS, RISK
+from ktscan.checks.crawl import LIMIT, NEEDS_LOGIN, REPEATS, RISK, in_description
 from ktscan.net import Client, Session, parse_target
 from test_core import serve  # noqa: F401
 
@@ -184,3 +185,36 @@ def test_links_that_all_lead_to_the_same_page_are_not_all_followed(serve):
             self.wfile.write(b"<input type=password>" if self.path == "/login" else links.encode())
     ctx = context(serve(Shut), 50)
     assert len(ctx.pages) == 2 and len(seen) < 12 and ctx.skipped[REPEATS]["count"] > 90
+
+
+@pytest.mark.parametrize("top", [{"openapi": "3.0.0", "servers": [{"url": "/v1/"}]}, {"swagger": "2.0", "basePath": "/v1"}])
+def test_an_api_description_is_followed(serve, top):
+    seen, needs = [], [{"name": "q", "in": "query", "required": True}]
+    paths = {"/items": {"get": {}, "post": {}}, "/items/{id}": {"get": {}}, "/find": {"get": {"parameters": needs}},
+             "/all": {"parameters": needs, "get": {}}, "/logout": {"get": {}}, "/stock": {"get": {"operationId": "sendMail"}},
+             "/only-post": {"post": {}}}
+
+    class Api(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(top | {"paths": paths} if self.path == "/openapi.json" else {}).encode())
+
+        def log_message(self, *args):
+            pass
+    ctx = context(serve(Api) + "openapi.json", 50)
+    ctx.pages
+    assert set(seen) == {"/openapi.json", "/sitemap.xml", "/v1/items"} and [u[-9:] for u in ctx.apis] == ["/v1/items"]
+    assert ctx.skipped[RISK]["count"] == 2 and any(gap.startswith("3 API address(es) were not") for gap in ctx.gaps)
+
+
+@pytest.mark.parametrize("text", ["[" * 100_000, "[]", '{"paths": []}', '{"paths": {"/a": null}}', '{"servers": 1, "paths": {}}',
+                                  '{"servers": [{"url": "https://other.example"}], "paths": {"/a": {"get": {}}}}'])
+def test_a_broken_or_foreign_api_description(text):
+    class Page:
+        url = "https://a.example/openapi.json"
+    Page.text = text
+    ctx = context(Page.url, 9)
+    assert not list(in_description(ctx, Page)) and any("another host" in gap for gap in ctx.gaps) == ("other" in text)

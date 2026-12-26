@@ -26,8 +26,9 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 
 ## Use
 
-1. Enter a URL. To run more in the same scan, tick any of the [extra tools](#extra-tools-optional) or the [deep scan](#deep-scan-optional-off-by-default).
+1. Enter a URL, or several with spaces between them, each starting with `http://` or `https://`. They are scanned one after another, and each gets its own results and report. To run more in the same scan, tick any of the [extra tools](#extra-tools-optional) or the [deep scan](#deep-scan-optional-off-by-default).
 2. Press **Scan**. The app follows links on the same host and checks each page it finds, up to 100 by default (change this in **Settings**). Unless you turn on the deep scan, it never submits forms. It skips links that look like they log out or delete something.
+   To test an API, enter the address of its OpenAPI or Swagger description in JSON, such as `https://example.com/openapi.json`. KTScan then requests the addresses in it that need no values and do not look like they change something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
 4. At the end of a scan, KTScan takes a screenshot for each issue that can be shown. You can view, retake or remove it.
 5. Press **Export report** to save the scan, with its screenshots, as HTML (print it from a browser to get a PDF) or JSON.
@@ -89,6 +90,8 @@ KTScan can run well-known command-line tools as part of a scan. Tick the ones yo
 - nuclei runs without its callback server, and without templates known to change data, guess passwords, overload the server or contact other sites. Its templates are downloaded once, from GitHub; press **Update templates** to refresh them.
 - **WPScan** needs an API key to know which plugins and themes have known flaws. A free one from [wpscan.com](https://wpscan.com/register) allows 25 lookups a day. Paste it on the **Tools** page; it is stored in the app's settings file. WPScan's licence allows its use in penetration tests, but not as part of a product that you sell.
 - If a tool reports an exposed file that KTScan already found, such as `.env`, it is added to that issue instead of listed again.
+- **Any kind of site:** nuclei leaves out its templates for WordPress, Joomla, Drupal, Magento and PrestaShop if the site shows no sign of them, WPScan stops if the site does not run WordPress, and sslscan needs an `https://` site. The report says what was left out.
+- If the port scan finds other web servers on the host, it lists their addresses, so that you can paste them into the URL box and scan them too.
 - In a logged-in scan, ffuf and nuclei use the login. The others run logged out.
 - Ubuntu does not package RustScan, nuclei and WPScan. KTScan shows which tools are missing and how to install them.
 

@@ -117,7 +117,7 @@ class ChecksJob(ThreadJob):
     def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30, take_screenshots=True, deep=False,
                  extra=None):
         super().__init__("checks", "Python checks", scan_id)
-        self.nvd_key, self.extra = nvd_key, extra or {}  # extra holds the settings of each tool to run
+        self.nvd_key, self.extra = nvd_key, dict(extra or {})  # extra holds the settings of each tool to run
         self.client = Client(target, session, rate, self.stopping)
         self.max_pages = max_pages
         self.take_screenshots = take_screenshots
@@ -209,6 +209,7 @@ class ChecksJob(ThreadJob):
             if key != "ports":  # a port scan does not need the site to work
                 connect(ctx)
                 site = tools.site_of(ctx)
+                self.extra[key] = tools.fit(key, ctx, self.extra[key])
                 run["command"] = self._command(key, site, bool(tools.login_for(ctx, site)))
             run["text"] = self.client.session.redact(
                 tools.run(key, ctx, self.extra[key], self.rate, self.progress.emit))

@@ -43,6 +43,9 @@ FOUND = "OPEN_PORTS"  # stands for the ports that RustScan finds, in the nmap co
 # nuclei templates that change data, guess passwords, overload the server or send what they find to other sites.
 LEFT_OUT_TAGS = ("intrusive,dos,fuzz,fuzzing,bruteforce,brute-force,default-login,credential-stuffing,token-spray,osint,"
                  "file-upload,fileupload")
+# Site systems with many templates of their own: the name that KTScan detects, and nuclei's tag.
+SYSTEMS = {"WordPress": "wordpress", "Joomla": "joomla", "PrestaShop": "prestashop", "Magento": "magento",
+           "Drupal": "drupal"}
 NUCLEI_REQUESTS = 13_000  # roughly what a run without tags sends
 
 
@@ -98,7 +101,8 @@ TOOLS = {
         "nuclei", "nuclei",
         "Tests for thousands of known flaws, using templates written by its community. Many of them send test "
         "attacks. Templates known to change data, guess passwords or contact other sites are left out, but KTScan "
-        "cannot promise that it recognises all of them. "
+        "cannot promise that it recognises all of them. Templates for systems such as WordPress run only if the site "
+        "uses them. "
         "Uses the login if there is one.",
         (Option("severity", "Severity", "low,medium,high,critical",
                 (("Low and above", "low,medium,high,critical"), ("Medium and above", "medium,high,critical"),
@@ -617,6 +621,18 @@ def _services(path):
     return found
 
 
+def fit(key, ctx, values):
+    """The settings without the nuclei templates for systems that the site does not run."""
+    seen = {name for name, *_ in ctx.known_software}
+    absent = {name: tag for name, tag in SYSTEMS.items() if name not in seen}
+    # If KTScan recognised nothing at all, it cannot tell what is absent either.
+    if key != "nuclei" or values["tags"].strip() or not seen or not absent:
+        return values
+    ctx.gap(f"nuclei left out its templates for {', '.join(absent)}, because the site showed no sign of them. To run "
+            "them anyway, enter their names in lower case under Only these tags.")
+    return values | {"without": ",".join(filter(None, (values["without"].strip(), *absent.values())))}
+
+
 def _note_software(ctx, name, version, cpe=""):
     """Have the version looked up, unless this scan already did that, perhaps under another name for the software."""
     full = full_cpe(name, clean_version(version), cpe)
@@ -629,11 +645,15 @@ def _report_ports(ctx, ports):
     ctx.source = "nmap"
     if len(ports) > MAX_PORTS:
         ctx.gap(f"{len(ports)} ports looked open. Only the first {MAX_PORTS} are listed.")
+    others = []
     for number, service in sorted(ports.items())[:MAX_PORTS]:
         name, product, version = (service.get(part, "").strip()[:100] for part in ("name", "product", "version"))
         lines = [f"{ctx.target.host} accepts connections on port {number}/tcp."]
         if not service["sure"]:
             lines.append("RustScan saw this. nmap did not get to check it.")
+        if name.startswith("http") and service.get("method") != "table" and number != ctx.target.port:
+            secure = name == "https" or service.get("tunnel") == "ssl"
+            others.append(replace(ctx.target, scheme="https" if secure else "http", port=number).origin + "/")
         if name:
             lines.append(f"Service: {name}{' over TLS' if service.get('tunnel') == 'ssl' else ''}"
                          + (" (a guess from the port number)" if service.get("method") == "table" else ""))
@@ -643,6 +663,8 @@ def _report_ports(ctx, ports):
         ctx.report("open-port", ctx.target.origin + "/", "\n".join(lines), param=f"{number}/tcp",
                    title=f"Port {number} is open" + (f" ({product or name})" if product or name else ""),
                    confidence="Confirmed" if service["sure"] else "Unconfirmed")
+    if others:
+        ctx.gap(f"Other web servers on this host, which need a scan of their own: {' '.join(others)}")
 
 
 # ffuf

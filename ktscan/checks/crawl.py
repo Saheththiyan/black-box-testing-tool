@@ -1,4 +1,5 @@
 """Finds the site's own pages from links, the sitemap and scripts. Only visits pages; never submits forms."""
+import json
 import re
 from collections import Counter
 from urllib.parse import unquote, urldefrag, urlsplit
@@ -50,6 +51,30 @@ def in_script(text, url):
     for match in IN_SCRIPT.finditer(text):
         if len(match[2]) > 1:
             yield join(url, match[2]), _risky(match[2], ACTION)
+
+
+def in_description(ctx, page):
+    """Yield (address, whether it looks like an action) for what an OpenAPI or Swagger description says can be read."""
+    needs_values = elsewhere = 0
+    try:
+        api = json.loads(page.text)
+        base = api["servers"][0]["url"] if api.get("servers") else api.get("basePath") or ""
+        for path, methods in api["paths"].items():
+            if "get" not in methods:
+                continue
+            url, given = join(page.url, base.rstrip("/") + path), [methods, methods["get"]]
+            if "{" in url or any(value.get("required") for part in given for value in part.get("parameters") or []):
+                needs_values += 1
+            elif _origin(url) != _origin(page.url):
+                elsewhere += 1
+            else:
+                yield url, _risky(f"{path} {methods['get'].get('operationId') or ''}", ACTION)
+    except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
+        return  # not a description, or a broken one
+    if needs_values:
+        ctx.gap(f"{needs_values} API address(es) were not requested, because they need values that only you know.")
+    if elsewhere:
+        ctx.gap(f"{elsewhere} API address(es) are on another host or port. Scan that address too.")
 
 
 def _group(url):
@@ -149,6 +174,7 @@ class _Crawl:
         self.keep(home, BeautifulSoup(home.text, "html.parser"))
         if self.limit > 1:
             self.add(_sitemap(ctx))
+            self.add(in_description(ctx, home), True)
         while self.queue and len(self.pages) < self.limit:
             url, from_script, group = self.next()
             if self.same[group] >= SAME_LIMIT:
