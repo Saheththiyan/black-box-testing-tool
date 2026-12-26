@@ -50,8 +50,9 @@ class ToolCard(Card):
         self.flags.setToolTip("Only these are accepted, so that a flag cannot change the target, write files or lift "
                               "the limits:\n" + "\n".join(self.tool.flags))
         self._keep("flags", self.flags, self.flags.text, self.flags.setText, self.flags.textChanged, "", "More flags")
-        grid.addWidget(label("More flags"), place // 2 + 1, 0)
-        grid.addWidget(self.flags, place // 2 + 1, 1, 1, 3)
+        if self.tool.flags:
+            grid.addWidget(label("More flags"), place // 2 + 1, 0)
+            grid.addWidget(self.flags, place // 2 + 1, 1, 1, 3)
         self.box.addLayout(grid)
 
         self.note = label("", "muted", wrap=True)
@@ -92,6 +93,8 @@ class ToolCard(Card):
             read, write, signal = widget.value, widget.setValue, widget.valueChanged
         else:
             widget = QLineEdit(placeholderText=option.hint)
+            if option.name == "token":
+                widget.setEchoMode(QLineEdit.EchoMode.Password)
             read, write, signal = widget.text, widget.setText, widget.textChanged
         if isinstance(widget, (QComboBox, QSpinBox)):
             widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)

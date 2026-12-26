@@ -33,6 +33,8 @@ class Context:
         self.attacked = False  # whether the deep scan got as far as sending anything
         self.access = []  # for each page, how it looks without the login (see _Crawl._access)
         self._scripts = {}
+        self.known = set()  # addresses that this scan has already seen, for the tools that guess
+        self.known_software = []  # for a tool: what the checks before it found, like technologies
 
     @cached_property
     def home(self):

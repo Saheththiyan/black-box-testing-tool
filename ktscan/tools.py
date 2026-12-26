@@ -1,4 +1,4 @@
-"""The optional extra tools: a port scan (RustScan, then nmap), ffuf, dirb and nuclei.
+"""The optional extra tools: a port scan (RustScan, then nmap), wafw00f, sslscan, nuclei, WPScan and ffuf.
 
 They send their own requests, so the limits that ctx.client gives every other check are set up here for each of them:
 only the host of the scan, the same request limit, no address that could log out or delete something, and no login on
@@ -73,9 +73,7 @@ class Tool:
 _NUMBERS = r"[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*"
 _NAMES = r"[A-Za-z0-9_*][A-Za-z0-9_*-]*(?:,[A-Za-z0-9_*][A-Za-z0-9_*-]*)*"  # no dots or slashes: it could name a file
 _PATTERN = r"(?!-)[^\x00-\x1f]{1,200}"
-_WORDLIST = Option("wordlist", "Wordlist", "/usr/share/dirb/wordlists/common.txt")
-_EXTENSIONS = Option("extensions", "Extensions", "", hint="Optional, such as php,txt,bak")
-
+# In the order they run. ffuf is last, because it lists only what nothing else has found.
 TOOLS = {
     "ports": Tool(
         "Port scan", "nmap",
@@ -88,23 +86,14 @@ TOOLS = {
          Option("versions", "Detect versions", True)),
         {"--version-light": None, "--version-all": None, "--version-intensity": "[0-9]", "--max-retries": "[0-9]|10",
          "--scan-delay": "[0-9]{1,5}(?:ms|s)"}),
-    "ffuf": Tool(
-        "ffuf", "ffuf",
-        "Guesses the names of files and folders from a wordlist. Uses the login if there is one.",
-        (_WORDLIST, _EXTENSIONS, Option("threads", "Threads", 10, limits=(1, 40)),
-         Option("codes", "Status codes to show", "200-299,301,302,307,308,401,403,405"),
-         Option("depth", "Levels of folders to search", 0, limits=(0, 5))),
-        dict.fromkeys(("-fc", "-fl", "-fs", "-fw", "-ml", "-ms", "-mw"), _NUMBERS)
-        | dict.fromkeys(("-fr", "-mr"), _PATTERN) | dict.fromkeys(("-ft", "-mt"), "[<>][0-9]+")
-        | dict.fromkeys(("-fmode", "-mmode"), "and|or")
-        | {"-ignore-body": None, "-http2": None, "-p": r"[0-9]+(?:\.[0-9]+)?(?:-[0-9]+(?:\.[0-9]+)?)?",
-           "-recursion-strategy": "default|greedy", "-timeout": "[0-9]{1,3}"}),
-    "dirb": Tool(
-        "dirb", "dirb",
-        "Also guesses the names of files and folders, one request at a time. It always runs logged out, because dirb "
-        "takes a login only on its command line, where other users of this computer could see it.",
-        (_WORDLIST, _EXTENSIONS, Option("recursive", "Search inside the folders it finds", False)),
-        {"-b": None, "-f": None, "-i": None, "-N": "[0-9]{3}", "-t": None, "-w": None}),
+    "waf": Tool(
+        "wafw00f", "wafw00f",
+        "Looks for a web application firewall in front of the site. A firewall can block the other tools, so that they "
+        "find less than there is. It sends about seven requests, some of which look like attacks.", (), {}),
+    "tls": Tool(
+        "sslscan", "sslscan",
+        "Tests the encryption of an https:// site for weak ciphers, very old SSL versions, weak keys and Heartbleed.",
+        (), {}),
     "nuclei": Tool(
         "nuclei", "nuclei",
         "Tests for thousands of known flaws, using templates written by its community. Many of them send test "
@@ -119,7 +108,34 @@ TOOLS = {
          Option("without", "Leave out these tags", "", hint="Optional")),
         {"-author": _NAMES, "-eid": _NAMES, "-id": _NAMES, "-mhe": "[0-9]{1,4}", "-nmhe": None, "-retries": "[0-5]",
          "-spm": None, "-timeout": "[0-9]{1,3}"}),
+    "wpscan": Tool(
+        "WPScan", "wpscan",
+        "Looks for outdated plugins and themes, forgotten backups and other known problems of WordPress. It stops at "
+        "once if the site does not run WordPress. It always runs logged out, because it takes a login only where other "
+        "users of this computer could see it. Without an API key it cannot tell which plugins have known flaws.",
+        (Option("search", "Look for", "listed", (("Plugins and themes that the pages mention", "listed"),
+                                                 ("Also guess the popular ones (slow)", "popular"))),
+         Option("token", "API key", "", hint="Optional, free from wpscan.com")), {}),
+    "ffuf": Tool(
+        "ffuf", "ffuf",
+        "Guesses the names of files and folders from a wordlist, and lists those that the rest of the scan did not find. "
+        "Uses the login if there is one.",
+        (Option("wordlist", "Wordlist", "/usr/share/dirb/wordlists/common.txt"),
+         Option("extensions", "Extensions", "", hint="Optional, such as php,txt,bak"),
+         Option("threads", "Threads", 10, limits=(1, 40)),
+         Option("codes", "Status codes to show", "200-299,301,302,307,308,401,403,405"),
+         Option("depth", "Levels of folders to search", 0, limits=(0, 5))),
+        dict.fromkeys(("-fc", "-fl", "-fs", "-fw", "-ml", "-ms", "-mw"), _NUMBERS)
+        | dict.fromkeys(("-fr", "-mr"), _PATTERN) | dict.fromkeys(("-ft", "-mt"), "[<>][0-9]+")
+        | dict.fromkeys(("-fmode", "-mmode"), "and|or")
+        | {"-ignore-body": None, "-http2": None, "-p": r"[0-9]+(?:\.[0-9]+)?(?:-[0-9]+(?:\.[0-9]+)?)?",
+           "-recursion-strategy": "default|greedy", "-timeout": "[0-9]{1,3}"}),
 }
+
+
+_WP_SEARCH = {
+    "listed": ["ap,at,cb,dbe", "--plugins-detection", "passive", "--themes-detection", "passive"],
+    "popular": ["p,t,cb,dbe", "--plugins-detection", "mixed", "--themes-detection", "mixed"]}
 
 
 # Settings and commands. These raise ValueError with a message fit for the UI.
@@ -196,10 +212,21 @@ def commands(key, values, target, rate, login=False, folder=None, address=None):
     flags = parse_flags(key, values["flags"])
     if key == "ports":
         return _port_commands(values, flags, target.host, address or target.host, place)
+    if key == "waf":  # it sends about seven requests, one after the other, so it needs no limit
+        return [["wafw00f", "-a", "-r", "-f", "json", "-o", f"{place}/waf.json", base]]
+    if key == "tls":
+        host, v6 = (f"[{target.host}]", ["--ipv6"]) if ":" in target.host else (target.host, [])
+        return [["sslscan", "--no-colour", f"--sleep={_pause(rate)}", "--connect-timeout=10", *v6,
+                 f"--xml={place}/tls.xml", f"{host}:{target.port}"]]
+    if key == "wpscan":
+        _checked("API key", r"[\w-]+", values["token"])
+        return [["wpscan", "--url", base, "--no-update", "--no-banner", "-f", "json", "-o", f"{place}/wpscan.json",
+                 "--cache-dir", f"{place}/cache", "--user-agent", USER_AGENT, "--throttle", str(_pause(rate)),
+                 "--disable-tls-checks", "-e", *_WP_SEARCH[values["search"]]]]
     if key == "nuclei":
         severity, tags = values["severity"], _checked("Only these tags", _NAMES, values["tags"])
         without = _checked("Leave out these tags", _NAMES, values["without"])
-        return [["nuclei", "-u", base, "-t", f"{place}/templates.txt", "-type", "http", "-severity", severity,
+        return [["nuclei", "-u", _nuclei_base(target), "-t", f"{place}/templates.txt", "-type", "http", "-severity", severity,
                  *(["-tags", tags] if tags else []), "-exclude-tags", ",".join(filter(None, (LEFT_OUT_TAGS, without))),
                  # One request each so many milliseconds. Its limit for each second lets out twice as many at the start.
                  "-rate-limit", "1", "-rate-limit-duration", f"{_pause(rate)}ms", "-concurrency", "10",
@@ -213,10 +240,6 @@ def commands(key, values, target, rate, login=False, folder=None, address=None):
     # The report shows this command, so it must not give away the names of the tester's own folders.
     listed = f"{folder}/words.txt" if folder else str(source) if source.is_relative_to("/usr/share") else source.name
     extensions = _extensions(values["extensions"])
-    if key == "dirb":
-        return [["dirb", base, listed, "-a", USER_AGENT, "-z", str(_pause(rate)),
-                 *([] if values["recursive"] else ["-r"]),
-                 *(["-X", ",".join(["", *extensions])] if extensions else []), *flags]]
     codes = _checked("Status codes to show", f"{_NUMBERS}|all", values["codes"])
     if not codes:
         raise ValueError("Enter the status codes to show, such as 200-299,403.")
@@ -225,6 +248,13 @@ def commands(key, values, target, rate, login=False, folder=None, address=None):
              *(["-e", ",".join(extensions)] if extensions else []),
              *(["-recursion", "-recursion-depth", str(values["depth"])] if values["depth"] else []),
              *(["-config", f"{place}/login.toml"] if login else []), *flags]]
+
+
+def _nuclei_base(target):
+    """Most templates add their own slash to this, and some servers do not know //.env. In a folder it has to stay,
+    because without it the many templates that ask for just this address would only be redirected."""
+    base = _folder(target)
+    return target.origin if base == target.origin + "/" else base
 
 
 def _pause(rate):
@@ -259,9 +289,11 @@ def estimate(key, values, rate, count=None):
         return f"Finding the ports takes {_duration(ports / SPEEDS[values['speed']])} at most."
     if key == "nuclei":
         return "" if values["tags"].strip() else f"Takes {_duration(NUCLEI_REQUESTS / rate)} at your request limit."
+    if key in ("waf", "tls"):
+        return "Takes less than a minute."
     if count is None:
         return ""
-    more = " Every folder it finds adds the same again." if values.get("depth") or values.get("recursive") else ""
+    more = " Every folder it finds adds the same again." if values["depth"] else ""
     requests_sent = count * (1 + len(_extensions(values["extensions"])))
     return f"Takes {_duration(requests_sent / rate)} at your request limit.{more}"
 
@@ -342,6 +374,11 @@ def _nuclei_home():
     return db.DATA_DIR / "nuclei"
 
 
+def _wpscan_home():
+    """The same for WPScan, which keeps its lists of plugins and themes there."""
+    return db.DATA_DIR / "wpscan"
+
+
 def _templates():
     """The folder of the downloaded web templates and their version, as nuclei itself notes them after a download."""
     try:
@@ -362,7 +399,7 @@ def download_templates(stop):
         raise ToolError(text)
     _nuclei_home().mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(prefix="ktscan-", ignore_cleanup_errors=True) as folder:
-        _execute(stop, ["nuclei", "-update-templates", "-no-color"], folder, lambda line: False, _nuclei_home())
+        _execute(stop, ["nuclei", "-update-templates", "-no-color"], folder, home=_nuclei_home())
     if not templates_version():
         raise ToolError("The nuclei templates could not be downloaded. Check your internet connection.")
     return f"Downloaded the nuclei templates, version {templates_version()}."
@@ -375,8 +412,9 @@ _PATHS = re.compile(r"^[ \t]*(?:- )?path:(.*(?:\n[ \t]*(?:- .*|#.*)?(?=\n|\Z))*)
 _OTHER_HOST = re.compile(r"^\s*@(?:Host|tls-sni)\b|self-contained: true", re.M | re.I)
 _READS = {"GET", "HEAD", "OPTIONS", "POST"}
 _CHANGES = {"PUT", "DELETE", "PATCH", "PURGE", "MOVE", "COPY", "MKCOL"}
-# RootURL has no slash at its end, so what follows could still change the host: {{RootURL}}@other.example
-_ON_SITE = re.compile(r"/|\{\{BaseURL\}\}|\{\{RootURL\}\}(?=[/?#]|$)")
+# These have no slash at their end, so what follows could still change the host or port: {{BaseURL}}@other.example
+_ON_SITE = re.compile(r"/|\{\{(?:BaseURL|RootURL)\}\}(?=[/?#]|$)")
+_LISTED = re.compile(r"\{\{(?:BaseURL|RootURL)\}\}\{\{(\w+)\}\}")  # the rest is in a list with this name
 
 
 def stays_on_site(template):
@@ -395,11 +433,25 @@ def stays_on_site(template):
         first, *items = [line.strip() for line in block.split("\n")]
         if first:  # written in another way, so it cannot be judged
             return False
-        items = [item.removeprefix("- ").strip("\"' ") for item in items if item and item[0] != "#"]
+        items = [_item(item) for item in items if item and item[0] != "#"]
         if any(item.startswith("/") for item in items):  # only raw requests are written like this
             return False
-        addresses += items
+        for item in items:
+            listed = _LISTED.match(item)
+            addresses += [value + item[listed.end():] if value[:1] == "/" else "" for value in
+                          _values(text, listed[1]) or [""]] if listed else [item]
     return bool(addresses) and all(_ON_SITE.match(address) and not _risky(address) for address in addresses)
+
+
+def _item(line):
+    return re.sub(r"\s+#.*", "", line.removeprefix("- ")).strip("\"' ")
+
+
+def _values(template, name):
+    """The values of a list in a template, or none if they are not written there, such as those read from the site."""
+    block = re.search(rf"^[ \t]*{name}:[ \t]*\n((?:[ \t]*(?:- .*|#.*)?(?:\n|\Z))+)", template, re.M)
+    lines = [line.strip() for line in block[1].split("\n")] if block else []
+    return [_item(line) for line in lines if line.startswith("- ")]
 
 
 # Running
@@ -413,7 +465,8 @@ def run(key, ctx, values, rate, progress):
     # Holds the login and the tool's own files, so it is private and is deleted afterwards.
     with tempfile.TemporaryDirectory(prefix="ktscan-", ignore_cleanup_errors=True) as folder:
         try:
-            return {"ports": _scan_ports, "nuclei": _run_nuclei}.get(key, _guess)(
+            return {"ports": _scan_ports, "waf": _find_firewall, "tls": _test_tls, "nuclei": _run_nuclei,
+                    "wpscan": _run_wpscan, "ffuf": _guess}[key](
                 ctx, key, values, rate, progress, Path(folder))
         except ValueError as error:
             raise ToolError(str(error)) from None
@@ -424,13 +477,16 @@ def run(key, ctx, values, rate, progress):
 _WATCH = 'trap "kill -KILL 0" TERM; "$@" & wait $!'
 
 
-def _execute(stop, command, folder, on_line, home=None):
-    """Run a command and pass on each line it prints. on_line returns whether it understood the line."""
+def _execute(stop, command, folder, on_line=lambda line: False, home=None, secret=None, fine=(0,)):
+    """Run a command and pass on each line it prints. on_line returns whether it understood the line.
+
+    secret is one more environment variable, which other users of the computer cannot see. fine lists the exit codes
+    that are not a failure."""
     unknown = []
     # Nothing else from the user's environment, which could name a proxy, an API key or a settings file.
     environment = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home or folder), "LANG": "C.UTF-8",
-                   "TMPDIR": str(folder)}
-    command = ["sh", "-c", _WATCH, "sh", "stdbuf", "-o0", *command]  # dirb keeps its results back without stdbuf
+                   "TMPDIR": str(folder)} | (secret or {})
+    command = ["sh", "-c", _WATCH, "sh", "stdbuf", "-o0", *command]  # some keep their lines back without stdbuf
     if setpriv := shutil.which("setpriv"):
         command = [setpriv, "--pdeathsig", "TERM", *command]
 
@@ -469,7 +525,7 @@ def _execute(stop, command, folder, on_line, home=None):
         finally:
             end()
             atexit.unregister(end)
-    if process.returncode:
+    if process.returncode not in fine:
         program = command[command.index("-o0") + 1]
         raise ToolError(f"{program} stopped with an error: {' '.join(unknown) or f'code {process.returncode}'}")
 
@@ -561,6 +617,14 @@ def _services(path):
     return found
 
 
+def _note_software(ctx, name, version, cpe=""):
+    """Have the version looked up, unless this scan already did that, perhaps under another name for the software."""
+    full = full_cpe(name, clean_version(version), cpe)
+    if not full or full not in {full_cpe(n, clean_version(v), c) for n, v, c in [*ctx.known_software, *ctx.technologies]}:
+        ctx.technologies.append((name, version, cpe))
+        ctx.on_technology(name, version, full or cpe, ctx.source)
+
+
 def _report_ports(ctx, ports):
     ctx.source = "nmap"
     if len(ports) > MAX_PORTS:
@@ -575,22 +639,18 @@ def _report_ports(ctx, ports):
                          + (" (a guess from the port number)" if service.get("method") == "table" else ""))
         if product:
             lines.append(f"Software: {product} {version} {service.get('extrainfo', '')[:200]}".strip())
-            cpe = service["cpe"]
-            ctx.technologies.append((product, version, cpe))
-            ctx.on_technology(product, version, full_cpe(product, clean_version(version), cpe) or cpe, ctx.source)
+            _note_software(ctx, product, version, service["cpe"])
         ctx.report("open-port", ctx.target.origin + "/", "\n".join(lines), param=f"{number}/tcp",
                    title=f"Port {number} is open" + (f" ({product or name})" if product or name else ""),
                    confidence="Confirmed" if service["sure"] else "Unconfirmed")
 
 
-# ffuf and dirb
+# ffuf
 
 def _guess(ctx, key, values, rate, progress, folder):
     progress(0, 0, "Reading the wordlist")
     site = site_of(ctx)
-    login = login_for(ctx, site) if key == "ffuf" else {}
-    if key == "dirb" and ctx.client.session:
-        ctx.gap("dirb ran without the login.")
+    login = login_for(ctx, site)
     command, = commands(key, values, site, rate, bool(login), folder)
     usable, risky = read_words(values["wordlist"], ctx.client.stop)
     (folder / "words.txt").write_text("\n".join(usable) + "\n")
@@ -600,62 +660,48 @@ def _guess(ctx, key, values, rate, progress, folder):
         # The two formats write text between quotation marks in the same way.
         _private(folder / "login.toml", "[http]\nheaders = " + json.dumps([f"{n}: {v}" for n, v in login.items()]))
     total = len(usable) * (1 + len(_extensions(values["extensions"])))
-    base, found, state = _folder(site), {}, {"sent": 0, "errors": 0}
+    base, found, errors = _folder(site), {}, 0
 
     def note(url, seen):
         if url.startswith(base) and url != base:
-            found.setdefault(url, f"{key} saw {seen}")
+            found.setdefault(url, f"ffuf saw {seen}")
         if len(found) > MAX_FOUND:
             raise ToolError(f"Stopped after {MAX_FOUND} addresses were found. This site probably answers every "
                             "address. Hide those answers with a filter, such as -fs with their size.")
 
-    def ffuf_line(text):
+    def on_line(text):
+        nonlocal errors
         if (start := text.find('{"input"')) >= 0:
             with suppress(ValueError, KeyError, TypeError):
                 result = json.loads(text[start:])
                 note(result["url"], f"status {result['status']} and {result['length']} bytes")
         elif match := re.search(r"Progress: \[(\d+)/(\d+)\] :: Job \[(\d+)/(\d+)\].*Errors: (\d+)", text):
-            sent, all_of_it, job, jobs, state["errors"] = map(int, match.groups())
+            sent, all_of_it, job, jobs, errors = map(int, match.groups())
             progress(sent, all_of_it, "ffuf" if jobs == 1 else f"ffuf: folder {job} of {jobs}")
         else:
             return False
         return True
 
-    def dirb_line(text):
-        if text.startswith("--> Testing:"):
-            state["sent"] += 1
-            if not state["sent"] % 20:
-                progress(min(state["sent"], total), total, "dirb")
-        elif match := re.fullmatch(r"\+ (\S+) \(CODE:(\d+)\|SIZE:(\d+)\)", text):
-            note(match[1], f"status {match[2]} and {match[3]} bytes")
-        elif match := re.fullmatch(r"==> DIRECTORY: (\S+)", text):
-            note(match[1], "a folder")
-        elif text.startswith("---- Entering directory"):
-            state["sent"] = 0
-        elif text.startswith("(!) FATAL"):
-            raise ToolError(f"dirb stopped with an error: {text[4:]}")
-        elif text.startswith("(!) WARNING"):
-            ctx.gap(f"dirb: {text[4:]}")
-        else:
-            return False
-        return True
-
-    ctx.source = key
+    ctx.source = "ffuf"
     try:
-        _execute(ctx.client.stop, command, folder, ffuf_line if key == "ffuf" else dirb_line)
+        _execute(ctx.client.stop, command, folder, on_line)
     finally:
         listed = _check_found(ctx, found, bool(login), progress)
-    if state["errors"] > total / 2:
-        raise ToolError(f"{state['errors']} requests got no answer, so the results are not complete. The site may have "
+    if errors > total / 2:
+        raise ToolError(f"{errors} requests got no answer, so the results are not complete. The site may have "
                         "stopped answering, or it blocks this many requests.")
-    if state["errors"]:
-        ctx.gap(f"{state['errors']} request(s) sent by ffuf got no answer.")
+    if errors:
+        ctx.gap(f"{errors} request(s) sent by ffuf got no answer.")
     return listed
 
 
 def _check_found(ctx, found, login, progress):
-    """Request each address again and list it, unless a made-up address next to it gets the same answer."""
-    fakes, listed, same, waiting = {}, 0, 0, list(found.items())
+    """Request each address again and list it, unless a made-up address next to it gets the same answer.
+
+    Those that this scan has already seen, such as the pages that it crawled, are left out."""
+    known = {_bare(url) for url in ctx.known}
+    fakes, listed, same, waiting = {}, 0, 0, [(url, seen) for url, seen in found.items() if _bare(url) not in known]
+    already = len(found) - len(waiting)
     if len(waiting) > MAX_LISTED:
         ctx.gap(f"{len(waiting)} addresses were found. Only the first {MAX_LISTED} were checked and listed.")
         del waiting[MAX_LISTED:]
@@ -686,8 +732,13 @@ def _check_found(ctx, found, login, progress):
             ctx.report("found-path", url, f"{seen}. It was stopped before KTScan could check this address itself, and "
                        "some sites answer every address.", confidence="Unconfirmed")
         raise
-    return f"Finished. {listed} address(es) listed." + (
+    return f"Finished. {listed} new address(es) listed." + (
+        f" {already} more were already known from this scan." if already else "") + (
         f" {same} more got the same answer as a made-up address, so they were left out." if same else "")
+
+
+def _bare(url):
+    return url.partition("?")[0].rstrip("/")
 
 
 def _split(url):
@@ -706,6 +757,199 @@ def _answer(page, name):
     text = mention.sub("", page.text)
     said = words(BeautifulSoup(text, "html.parser"))
     return page.status_code, mention.sub("", page.headers.get("Location", "")), said or text
+
+
+# wafw00f and sslscan
+
+def _find_firewall(ctx, key, values, rate, progress, folder):
+    ctx.source, site = "wafw00f", site_of(ctx)
+    progress(0, 0, "wafw00f")
+    command, = commands(key, values, site, rate, folder=folder)
+    _execute(ctx.client.stop, command, folder)
+    try:
+        found = [entry for entry in json.loads((folder / "waf.json").read_text()) if entry["url"]]
+        names = [f"{entry['firewall']} ({entry['manufacturer']})" for entry in found if entry["detected"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ToolError("The results of wafw00f could not be read.") from None
+    if not found:
+        raise ToolError("The site did not answer wafw00f.")
+    if not names:
+        return "Finished. No firewall was recognised."
+    known = [name for name in dict.fromkeys(names) if not name.startswith("Generic")]
+    ctx.report("firewall", site.origin + "/", f"wafw00f recognised: {', '.join(known)}" if known else
+               "The site answers requests that look like attacks in another way than normal ones. That is typical of a "
+               "firewall, but wafw00f did not recognise which one.",
+               **({} if known else {"title": "A firewall may protect the site", "confidence": "Unconfirmed"}))
+    ctx.gap("A firewall can block test requests, so the other tools and the deep scan may have missed something.")
+    return f"Finished. A firewall was found: {', '.join(known)}." if known else "Finished. There may be a firewall."
+
+
+def _test_tls(ctx, key, values, rate, progress, folder):
+    ctx.source, site = "sslscan", site_of(ctx)
+    if site.scheme != "https":
+        return "Finished. The site is served over plain HTTP, so there is no encryption to test."
+    progress(0, 0, "sslscan")
+    command, = commands(key, values, site, rate, folder=folder)
+    _execute(ctx.client.stop, command, folder)
+    try:
+        root = ElementTree.parse(folder / "tls.xml").getroot().find("ssltest")
+    except (OSError, ElementTree.ParseError):
+        root = None
+    if root is None or root.find("protocol") is None:
+        raise ToolError("The results of sslscan could not be read. The site may not have answered.")
+    issues = list(_tls_issues(root))
+    for kind, evidence, more in issues:
+        ctx.report(kind, site.origin + "/", evidence, **more)
+    return f"Finished. {len(issues)} weakness(es) found."
+
+
+def _tls_issues(root):
+    """Yield (kind, evidence, overrides) for what sslscan saw. The old TLS versions are the ones that KTScan reports too."""
+    for protocol in root.iterfind("protocol[@enabled='1']"):
+        old = protocol.get("type") == "ssl"
+        if old or protocol.get("version") in ("1.0", "1.1"):
+            name = f"{protocol.get('type').upper()} {protocol.get('version')}"
+            yield "tls-old", f"The server accepts {name}.", {"param": name} | (
+                {"title": "Obsolete SSL version is accepted"} if old else {})
+    ciphers = [(c.get("sslversion"), c.get("cipher"), c.get("bits"), c.get("strength")) for c in root.iterfind("cipher")]
+    if weak := [f"{version} {name} ({bits} bits)" for version, name, bits, strength in ciphers
+                if strength in ("null", "anonymous", "weak", "medium")]:
+        yield "tls-weak-cipher", f"The server accepts {', '.join(weak)}.", {}
+    if plain := [f"{version} {name}" for version, name, _, strength in ciphers if version != "TLSv1.3"
+                 and strength in ("acceptable", "strong") and not name.startswith(("ECDHE", "DHE"))]:
+        yield "tls-no-forward-secrecy", f"The server accepts {', '.join(plain)}.", {}
+    if versions_hit := [h.get("sslversion") for h in root.iterfind("heartbleed[@vulnerable='1']")]:
+        yield "tls-heartbleed", f"The server is vulnerable over {', '.join(versions_hit)}.", {}
+    if root.find("renegotiation[@supported='1'][@secure='0']") is not None:
+        yield "tls-setting", "The server accepts insecure renegotiation.", {"param": "Renegotiation"}
+    if root.find("compression[@supported='1']") is not None:
+        yield "tls-setting", "The server compresses encrypted data, which allows the CRIME attack.", {"param": "Compression"}
+    for certificate in root.iterfind("certificates/certificate"):
+        algorithm, key = certificate.findtext("signature-algorithm") or "", certificate.find("pk")
+        if key is not None and key.get("type") == "RSA" and 0 < int(key.get("bits") or 0) < 2048:
+            yield "tls-weak-key", f"The certificate has an RSA key of {key.get('bits')} bits.", {"param": "Key"}
+        if re.match(r"(?i)(?:md5|sha1)|ecdsa-with-sha1", algorithm):
+            yield "tls-weak-key", f"The certificate is signed with {algorithm}.", {"param": "Signature"}
+
+
+# WPScan
+
+# What WPScan calls "interesting findings": the kind to report it as, and a title. Others repeat KTScan's own checks.
+_WP_FOUND = {
+    "upload_sql_dump": ("wp-file", "Database dump is exposed"),
+    "duplicator_installer_log": ("wp-file", "Log of the Duplicator plugin is exposed"),
+    "tmm_db_migrate": ("wp-file", "Database migration file is exposed"),
+    "emergency_pwd_reset_script": ("wp-file", "WordPress password reset script is exposed"),
+    "search_replace_db_2": ("wp-file", "Database search and replace script is exposed"),
+    "search_replace_db2": ("wp-file", "Database search and replace script is exposed"),
+    "debug_log": ("wp-details", "WordPress debug log is exposed"),
+    "backup_db": ("wp-details", "Backup folder is exposed"),
+    "full_path_disclosure": ("wp-details", "WordPress error reveals a path on the server"),
+    "upload_directory_listing": ("listing", "Directory listing is enabled"),
+    "xmlrpc": ("wp-feature", "WordPress XML-RPC is open to everyone"),
+    "registration": ("wp-feature", "Anyone can register on this WordPress site"),
+    "wp_cron": ("wp-feature", "Anyone can start WordPress's scheduled tasks"),
+    "readme": ("wp-feature", "WordPress readme file is public"),
+}
+
+
+def _run_wpscan(ctx, key, values, rate, progress, folder):
+    ctx.source, site, home = "WPScan", site_of(ctx), _wpscan_home()
+    if ctx.client.session:
+        ctx.gap("WPScan ran without the login.")
+    command, = commands(key, values, site, rate, folder=folder)
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    progress(0, 0, "WPScan: updating its data")
+    try:
+        _execute(ctx.client.stop, ["wpscan", "--update", "--no-banner"], folder, home=home)
+    except ToolError as error:
+        if not any(home.rglob("metadata.json")):
+            raise ToolError(f"WPScan needs its data from wpscan.org, which could not be downloaded. {error}") from None
+        ctx.gap("The data of WPScan could not be updated, so it may not know the newest versions.")
+    progress(0, 0, "WPScan")
+    token = values["token"].strip()
+    # 4 means that it gave up, with the reason in the results, and 5 that it found something.
+    _execute(ctx.client.stop, command, folder, home=home, secret={"WPSCAN_API_TOKEN": token} if token else None,
+             fine=(0, 4, 5))
+    try:
+        data = json.loads((folder / "wpscan.json").read_text())
+        issues = list(_wp_issues(ctx, site, data))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise ToolError("The results of WPScan could not be read.") from None
+    for kind, url, evidence, more in issues:
+        ctx.report(kind, url if ctx.client.in_scope(url) else site.origin + "/", evidence, **more)
+    if (reason := str(data.get("scan_aborted") or "")) and "not seem to be running WordPress" in reason:
+        return "Finished. The site does not run WordPress, so there was nothing to test."
+    if "wp-content dir" in reason:
+        raise ToolError("The site says that it runs WordPress, but its plugins and themes could not be found.")
+    if reason:
+        raise ToolError(f"It gave up: {reason.splitlines()[0][:300]}")
+    if version := (data.get("version") or {}).get("number"):
+        _note_software(ctx, "WordPress", version)
+        versions(ctx)  # flaws of WordPress itself come from the NVD, as for all other software
+    api = data.get("vuln_api") or {}
+    if not token:
+        ctx.gap("Known flaws of plugins and themes were not looked up, because WPScan has no API key.")
+    elif api.get("http_error") or api.get("error"):
+        ctx.gap("Known flaws of plugins and themes could not be looked up at wpscan.com. Check the API key.")
+    elif api.get("requests_remaining") == 0:
+        ctx.gap("The API key of WPScan has no lookups left today, so known flaws may be missing.")
+    plugins, themes = _wp_parts(data)
+    return f"Finished. {len(plugins)} plugin(s) and {len(themes)} theme(s) seen, {len(issues)} issue(s) found."
+
+
+def _wp_parts(data):
+    main = data.get("main_theme") or {}
+    themes = {theme["slug"]: theme for theme in [main, *(main.get("parents") or [])] if theme}
+    return data.get("plugins") or {}, themes | (data.get("themes") or {})
+
+
+def _wp_issues(ctx, site, data):
+    """Yield (kind, url, evidence, overrides) for everything but WordPress itself."""
+    for name, parts in zip(("plugin", "theme"), _wp_parts(data)):
+        for slug, part in parts.items():
+            version, latest = (part.get("version") or {}).get("number"), part.get("latest_version")
+            url, called = part.get("location") or site.url, f"WordPress {name} {slug} {version or ''}".strip()
+            newest = f"The latest version is {latest}." if latest else ""
+            if flaws := part.get("vulnerabilities"):
+                yield ("wp-component", url, "\n".join(filter(None, [
+                    f"{called} was detected, and WPScan lists these flaws:" if version else
+                    f"{called} was detected without its version, so it may be too new for some of these flaws:",
+                    *map(_wp_flaw, flaws), newest])),
+                    {"title": f"{called} has {len(flaws)} known flaw{'s' if len(flaws) > 1 else ''}", "param": slug,
+                     "confidence": "Likely" if version else "Unconfirmed"} | _wp_score(flaws))
+            elif part.get("outdated"):
+                yield ("outdated", url, f"{called} was detected. {newest}",
+                       {"title": f"{called} is not the latest release", "param": slug, "confidence": "Likely",
+                        "fix": f"Update the {name}, or remove it if it is not used."})
+            if part.get("error_log_url"):
+                yield ("wp-details", part["error_log_url"], f"The {name} {slug} has a public error log.",
+                       {"title": f"Error log of a WordPress {name} is exposed"})
+    for place, title in (("config_backups", "Backup of the WordPress settings is exposed"),
+                         ("db_exports", "Database export is exposed")):
+        for url in data.get(place) or {}:
+            yield "wp-file", url, f"WPScan found {url}", {"title": title}
+    for found in data.get("interesting_findings") or []:
+        if found["type"] in _WP_FOUND:
+            kind, title = _WP_FOUND[found["type"]]
+            yield kind, found["url"], f"{found['to_s']}\nSeen by: {found['found_by']}", {"title": title}
+
+
+def _wp_flaw(flaw):
+    links = flaw.get("references") or {}
+    names = [f"CVE-{number}" for number in links.get("cve") or []] or (links.get("url") or [])[:1]
+    fixed = f"fixed in {flaw['fixed_in']}" if flaw.get("fixed_in") else "no fix known"
+    return f"- {flaw['title']} ({', '.join([fixed, *names])})"
+
+
+def _wp_score(flaws):
+    """The published score of the worst flaw. WPScan gives these only to paying users, so there is mostly none."""
+    scored = []
+    for flaw in flaws:
+        with suppress(ValueError, KeyError, TypeError):
+            vector = str(flaw["cvss"]["vector"])
+            scored.append((score_vector(vector)[0], vector))
+    return {"vector": max(scored)[1]} if scored else {}
 
 
 # nuclei
@@ -741,15 +985,17 @@ def _run_nuclei(ctx, key, values, rate, progress, folder):
                 percent = min(int(data["percent"]), 100)
                 progress(percent, 100, f"nuclei: {data['requests']} requests sent")
             elif ctx.client.in_scope(data["matched-at"]) and data["info"]["name"]:
-                address = data["matched-at"].partition("?")[0]
-                groups.setdefault((str(data["template-id"]), address), []).append(data)
+                address = re.sub(r"(?<!:)//+", "/", data["matched-at"].partition("?")[0])
+                # Several templates know the same exposed file under different names.
+                kind = "" if "exposure" in (data["info"].get("tags") or []) else str(data["template-id"])
+                groups.setdefault((kind, address), []).append(data)
         return True
 
     try:
         _execute(ctx.client.stop, command, folder, on_line, _nuclei_home())
     finally:
-        for (template, address), found in groups.items():
-            ctx.add(_nuclei_finding(ctx.client.session.redact, template, address, found))
+        for (_, address), found in groups.items():
+            ctx.add(_nuclei_finding(ctx.client.session.redact, address, found))
     if percent < 95:
         raise ToolError(f"nuclei gave up after {percent}% of its tests, because the site stopped answering.")
     return f"Finished. {len(groups)} issue(s) found."
@@ -767,15 +1013,20 @@ def _resolvers():
 _BY_SEVERITY = {"critical": zap._TAKEOVER, "high": zap._READ, "medium": zap._LIMITED, "low": zap._MINOR}
 
 
-def _nuclei_finding(redact, template, address, found):
-    first = found[0]
-    info = first["info"]
+def _nuclei_finding(redact, address, found):
+    """One finding for everything that matched at an address, worded after the most severe template."""
+    first = min(found, key=lambda match: ([*_BY_SEVERITY, match["info"].get("severity")].index(
+        match["info"].get("severity"))))
+    info, template = first["info"], str(first["template-id"])
+    others = {str(match["info"].get("name")): None for match in found if str(match["template-id"]) != template}
     about = info.get("classification") or {}
     names = dict.fromkeys(str(match["matcher-name"]) for match in found if match.get("matcher-name"))
     links = info.get("reference") or []
     lines = [f"nuclei's template {template} matched {first['matched-at']}"]
     if names:
         lines.append(f"What matched: {', '.join(names)}")
+    if others:
+        lines.append(f"Also matched: {', '.join(others)}")
     if any(match.get("extracted-results") for match in found):
         lines.append("The template also read a value from the answer. It is not shown here, because it can be a secret.")
     lines += [str(info.get("description") or "").strip(), *map(str, links if isinstance(links, list) else [links])]

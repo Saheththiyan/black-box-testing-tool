@@ -50,6 +50,9 @@ def test_cves_are_a_table_with_links():
     page = to_html(db.scan(scan_id), db.findings(scan_id), [], [])
     assert page.count("<tr><td>") == 2 and "Bad &lt;b&gt;flaw&lt;/b&gt;" in page
     assert 'href="https://nvd.nist.gov/vuln/detail/CVE-2021-41773"' in page
+    assert "Medium 1<" in page
+    db.add_finding(scan_id, make("eol", "https://a.example/b", "x", "test", confidence="Unconfirmed"))
+    assert "Medium 2 (1 unconfirmed)" in to_html(db.scan(scan_id), db.findings(scan_id), [], [])
     assert "<p>X 1.0 was detected, see below.</p>" in page and "&lt;CVE number&gt;" not in page
 
 

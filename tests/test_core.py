@@ -230,7 +230,9 @@ def test_demo_site_shows_every_issue(serve):
     kinds = {f.kind for url in (serve(demo_site.Bakery), serve(demo_site.Bakery, demo_site.certificate()))
              for f in run_checks(url)}
     # These need the internet, port 443, a certificate that is trusted or one of the extra tools.
-    assert set(RULES) - kinds == {"eol", "outdated", "http-no-redirect", "cert-expiring", "open-port", "found-path"}
+    assert set(RULES) - kinds == {"eol", "outdated", "http-no-redirect", "cert-expiring", "open-port", "found-path",
+                                 "firewall", "tls-weak-cipher", "tls-no-forward-secrecy", "tls-heartbleed", "tls-setting",
+                                 "tls-weak-key", "wp-component", "wp-file", "wp-details", "wp-feature"}
 
 
 def test_scoring_and_catalogue():

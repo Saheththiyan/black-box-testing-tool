@@ -9,7 +9,7 @@
 
 <h2>Issues</h2>
 <nav class="row filters" aria-label="Filter issues by status">{% for value, name, count in filters %}<a href="{% if value %}?state={{ value }}{% else %}{% url 'report' report.pk %}{% endif %}"{% if value == state %} aria-current="true"{% endif %}>{{ name }} {{ count }}</a>{% endfor %}</nav>
-<p class="row">{% for severity, count in counts %}{% with text=count|stringformat:"d" %}{% badge severity severity|add:" "|add:text %}{% endwith %}{% endfor %}</p>
+<p class="row">{% for severity, count in counts %}{% badge severity severity|add:" "|add:count %}{% endfor %}</p>
 {% for issue in issues %}<details class="card issue" id="issue-{{ issue.pk }}"{% if issue.opened %} open{% endif %}>
 <summary>{% if issue.score %}{% with score=issue.score|floatformat:1 %}{% badge issue.severity issue.severity|add:" "|add:score %}{% endwith %}{% else %}{% badge issue.severity %}{% endif %}
 <span><h3>{{ issue.title }}</h3><span class="url muted">{{ issue.url }}</span></span>

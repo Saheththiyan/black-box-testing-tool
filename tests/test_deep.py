@@ -2,13 +2,16 @@
 import http.server
 import re
 import time
+from dataclasses import replace
 from urllib.parse import unquote
 
 import pytest
 
 from ktscan import zap
 from ktscan.checks import Context
+from ktscan.issues import make
 from ktscan.net import Client, Session, parse_target
+from ktscan.runner import _as_known
 from test_core import serve  # noqa: F401
 
 
@@ -128,3 +131,16 @@ def test_live_scan_finds_a_flaw_and_keeps_its_limits(serve, monkeypatch):
     assert {cookie for *_, cookie in Shop.seen} == {"sid=supersecretvalue"}
     times = [when for when, *_ in Shop.seen]
     assert all(later - first > 0.8 for first, later in zip(times, times[25:]))  # 20 a second, with a little slack
+
+
+def test_a_file_that_ktscan_already_reported_is_not_listed_again():
+    known = [make("exposed-status", "http://a.example/phpinfo.php", "x", "Python checks"),
+             make("exposed-git", "http://a.example/.git/HEAD", "x", "Python checks")]
+
+    def merged(kind, url):
+        return _as_known(replace(make("banner", url, "seen", "OWASP ZAP"), kind=kind, title="Hidden"), known)
+    same = merged("zap-40035", "http://a.example/phpinfo.php")
+    assert (same.kind, same.evidence, same.source) == ("exposed-status", "Hidden\nseen", "OWASP ZAP")
+    assert merged("nuclei-x", "http://a.example//.git/config?a").url == "http://a.example/.git/HEAD"
+    assert merged("zap-40012", "http://a.example/phpinfo.php").kind == "zap-40012"  # another flaw on the same page
+    assert merged("zap-40035", "http://a.example/other").kind == "zap-40035"

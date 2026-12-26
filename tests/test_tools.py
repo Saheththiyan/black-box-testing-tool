@@ -18,6 +18,7 @@ from ktscan.checks import Context
 from ktscan.db import Database
 from ktscan.issues import make
 from ktscan.net import Client, Session, Stopped, parse_target
+import demo_site
 from test_core import Strict, Weak, serve  # noqa: F401
 from test_ui import scan, wait_for, window  # noqa: F401
 
@@ -52,7 +53,7 @@ def bin_folder(tmp_path, monkeypatch):
     """A PATH with only the basics, so that the real tools are not found."""
     folder = tmp_path / "bin"
     folder.mkdir()
-    for name in ("sh", "stdbuf", "setpriv", "env", "sleep", "cat"):
+    for name in ("sh", "stdbuf", "setpriv", "env", "sleep", "cat", "openssl"):
         (folder / name).symlink_to(shutil.which(name))
     monkeypatch.setenv("PATH", str(folder))
     return folder
@@ -98,7 +99,7 @@ def run(key, ctx, rate=100, **values):
 
 @pytest.mark.parametrize("key, text", [
     ("ports", "--max-retries 2 --version-intensity=5 --scan-delay 20ms"), ("ffuf", "-fc 404,500-599 -fr 'not found'"),
-    ("ffuf", "-ft >100 -p 0.1-0.5"), ("dirb", "-f -N 403"), ("nuclei", "-id CVE-2024-* -retries 0")])
+    ("ffuf", "-ft >100 -p 0.1-0.5"), ("nuclei", "-id CVE-2024-* -retries 0")])
 def test_flags_on_the_list_are_accepted(key, text):
     assert tools.parse_flags(key, text)[0] == text.split()[0]
 
@@ -115,9 +116,8 @@ def test_flags_on_the_list_are_accepted(key, text):
     ("ffuf", "-o /tmp/x"), ("ffuf", "-od /tmp"), ("ffuf", "-rate 9999"), ("ffuf", "-t 500"), ("ffuf", "-r"),
     ("ffuf", "-config /tmp/c"), ("ffuf", "-request /tmp/r"), ("ffuf", "-input-cmd id"), ("ffuf", "-H Host:x"),
     ("ffuf", "-fc=404;id"), ("ffuf", "-fr -o"), ("ffuf", "--fc 404"), ("ffuf", "-X DELETE"), ("ffuf", "-w /etc/passwd"),
-    # dirb
-    ("dirb", "-o /tmp/x"), ("dirb", "-p proxy:80"), ("dirb", "-z 0"), ("dirb", "-c a=b"), ("dirb", "-H x"),
-    ("dirb", "-x /etc/passwd"), ("dirb", "-N403"), ("dirb", "http://other.example/"),
+    # these accept none
+    ("waf", "-p http://x"), ("tls", "other.example"), ("wpscan", "--passwords /tmp/x"), ("wpscan", "--url http://x"),
     # nuclei
     ("nuclei", "-t /tmp/x.yaml"), ("nuclei", "-u http://other.example"), ("nuclei", "-l /tmp/x"), ("nuclei", "-code"),
     ("nuclei", "-itags dos"), ("nuclei", "-headless"), ("nuclei", "-iserver x"), ("nuclei", "-p http://x"),
@@ -138,9 +138,13 @@ def test_commands_stay_on_the_target_and_within_the_limits(bin_folder):
     assert ffuf[ffuf.index("-u") + 1] == "https://a.example:8443/%46UZZ/FUZZ"
     assert ffuf[ffuf.index("-rate") + 1] == "10" and ffuf[ffuf.index("-e") + 1] == ".php,.bak"
     assert "/home/tester" not in str(ffuf) and "TEMP/login.toml" in ffuf
-    dirb = command("dirb", rate=3)
-    assert dirb[dirb.index("-z") + 1] == "334" and "-c" not in dirb and "-r" in dirb  # rounded up, so never faster
-    assert "-r" not in command("dirb", recursive=True)
+    assert command("tls", rate=3)[-1] == "a.example:8443" and "--sleep=334" in command("tls", rate=3)  # rounded up
+    assert tools.commands("tls", settings("tls"), parse_target("https://[::1]/"), 9)[0][-1] == "[::1]:443"
+    wpscan = command("wpscan", token="key-1")
+    assert wpscan[2] == "https://a.example:8443/%46UZZ/" and wpscan[wpscan.index("--throttle") + 1] == "100"
+    assert "key-1" not in wpscan and "-r" in command("waf")
+    assert command("nuclei")[2] == "https://a.example:8443/%46UZZ/"
+    assert tools.commands("nuclei", settings("nuclei"), parse_target("http://a.example/x"), 9)[0][2] == "http://a.example"
     nuclei = command("nuclei", rate=20, without="wordpress")
     for flag in ("-no-interactsh", "-disable-update-check", "-disable-redirects"):
         assert flag in nuclei
@@ -158,7 +162,7 @@ def test_commands_stay_on_the_target_and_within_the_limits(bin_folder):
     ("ports", {"ports": "own", "list": ",".join(map(str, range(1, 40001, 2)))}), ("ports", {"speed": "insane"}),
     ("ffuf", {"extensions": "php,-o"}), ("ffuf", {"extensions": "a/b"}), ("ffuf", {"extensions": "delete"}),
     ("ffuf", {"codes": "2xx"}), ("ffuf", {"codes": ""}), ("ffuf", {"threads": 4000}), ("ffuf", {"wordlist": ""}),
-    ("nuclei", {"tags": "/etc/passwd"}), ("nuclei", {"severity": "x"}), ("nuclei", {"without": "a b"})])
+    ("wpscan", {"token": "a b"}), ("wpscan", {"search": "x"}), ("nuclei", {"tags": "/etc/passwd"}), ("nuclei", {"severity": "x"}), ("nuclei", {"without": "a b"})])
 def test_bad_settings_are_refused(key, over):
     with pytest.raises(ValueError):
         tools.commands(key, settings(key, **over), parse_target("http://a.example/"), 10)
@@ -168,7 +172,7 @@ def test_estimates():
     assert "takes about a minute at most" in tools.estimate("ports", settings("ports"), 10)
     assert "22 minutes" in tools.estimate("ports", settings("ports", ports="all"), 10)
     assert "about 2 hours" in tools.estimate("ffuf", settings("ffuf", extensions="php,txt"), 10, 24000)
-    assert tools.estimate("dirb", settings("dirb"), 10) == ""
+    assert tools.estimate("ffuf", settings("ffuf"), 10) == ""
 
 
 # Wordlists
@@ -212,7 +216,7 @@ def test_wordlists_are_found_once(tmp_path, monkeypatch):
     assert [Path(path).name for path in tools.wordlists()] == ["common.txt", "apache.txt", "rockyou.txt.gz", "raft.txt"]
 
 
-# ffuf and dirb
+# ffuf
 
 FFUF = '''
 base, words = args[args.index("-u") + 1][:-4], open(args[args.index("-w") + 1]).read().split()
@@ -224,17 +228,6 @@ for word, status in (("admin", 301), ("login", 403), ("nothing", 200)):
                         "url": base + word, "duration": 268378, "scraper": {}, "resultfile": "", "host": "x"}))
 say('{"input": broken'), say(json.dumps({"input": {}, "status": 200, "length": 1, "url": "http://other.example/x"}))
 '''
-# As dirb 2.22 prints it.
-DIRB = '''
-base = args[0]
-print("-----------------\\nDIRB v2.22    \\nBy The Dark Raver\\n-----------------\\n\\nGENERATED WORDS: 2\\n")
-print(f"---- Scanning URL: {base} ----")
-print(f"\\r   \\r--> Testing: {base}admin\\r    \\r==> DIRECTORY: {base}admin/")
-print(f"\\r   \\r--> Testing: {base}login\\r    \\r+ {base}login (CODE:403|SIZE:2)")
-print(f"---- Entering directory: {base}admin/ ----\\n+ {base}admin/login (CODE:200|SIZE:11)")
-print("-----------------\\nDOWNLOADED: 4 - FOUND: 2")
-'''
-
 
 def test_ffuf_finds_paths_and_keeps_the_login_private(serve, fake, wordlist, monkeypatch):
     called = fake("ffuf", FFUF)
@@ -244,7 +237,7 @@ def test_ffuf_finds_paths_and_keeps_the_login_private(serve, fake, wordlist, mon
     ctx, found = context(site, f"sid={SECRET}; q=\"x\"")
     Site.seen.clear()
     text = run("ffuf", ctx, wordlist=wordlist)
-    assert text.startswith("Finished. 2 address(es) listed. 1 more")
+    assert text.startswith("Finished. 2 new address(es) listed. 1 more got")
     assert [f.url for f in found] == [site + "admin", site + "login"]
     assert "answered 301" in found[0].evidence and "a redirect to" in found[0].evidence
     assert "made-up address in the same place answered 404" in found[0].evidence
@@ -272,17 +265,16 @@ def test_a_login_from_https_is_not_sent_over_http(serve, wordlist):
 def test_a_site_that_answers_everything_lists_nothing(serve, fake, wordlist):
     fake("ffuf", FFUF)
     ctx, found = context(serve(Strict))
-    assert "0 address(es) listed. 3 more got the same answer" in run("ffuf", ctx, wordlist=wordlist) and not found
+    assert "0 new address(es) listed. 3 more got the same answer" in run("ffuf", ctx, wordlist=wordlist) and not found
 
 
-def test_dirb_runs_logged_out(serve, fake, wordlist):
-    called, site = fake("dirb", DIRB), serve(Site)
-    ctx, found = context(site, f"sid={SECRET}")
-    Site.seen.clear()
-    run("dirb", ctx, wordlist=wordlist)
-    assert [f.url for f in found] == [site + "admin/", site + "login", site + "admin/login"]
-    assert SECRET not in str(called()) and "dirb ran without the login." in ctx.gaps
-    assert {cookie for _, path, cookie, _ in Site.seen if path != "/"} == {None}
+def test_ffuf_lists_only_what_is_new(serve, fake, wordlist):
+    fake("ffuf", FFUF)
+    site = serve(Site)
+    ctx, found = context(site)
+    ctx.known = {site + "admin/", site + "?a=1"}  # the same place as /admin
+    assert run("ffuf", ctx, wordlist=wordlist).startswith("Finished. 1 new address(es) listed. 1 more were already known")
+    assert [f.url for f in found] == [site + "login"]
 
 
 def test_the_folder_of_the_scan_is_the_one_that_is_searched(serve):
@@ -293,12 +285,12 @@ def test_the_folder_of_the_scan_is_the_one_that_is_searched(serve):
 
 
 def test_too_many_results_stop_the_tool(serve, fake, wordlist, monkeypatch):
-    fake("dirb", "for n in range(10**6): print(f'+ {args[0]}{n} (CODE:200|SIZE:1)')")
+    fake("ffuf", """for n in range(10**6): say('{"input": {}, "status": 200, "length": 1, "url": "%s"}' % (args[1][:-4] + str(n)))""")
     monkeypatch.setattr(tools, "MAX_FOUND", 50)
     monkeypatch.setattr(tools, "MAX_LISTED", 2)
     ctx, found = context(serve(Site))
     with pytest.raises(tools.ToolError, match="answers every address"):
-        run("dirb", ctx, wordlist=wordlist)
+        run("ffuf", ctx, wordlist=wordlist)
 
 
 def test_failures_are_explained(serve, fake, bin_folder, wordlist):
@@ -308,9 +300,6 @@ def test_failures_are_explained(serve, fake, bin_folder, wordlist):
     fake("ffuf", "sys.exit('Encountered error: \\x1b[31mbad flag')")
     with pytest.raises(tools.ToolError, match="ffuf stopped with an error: Encountered error: bad flag"):
         run("ffuf", context(site)[0], wordlist=wordlist)
-    fake("dirb", "say('(!) FATAL: Too many errors connecting to host'); sys.exit(255)")
-    with pytest.raises(tools.ToolError, match="Too many errors connecting"):
-        run("dirb", context(site)[0], wordlist=wordlist)
     fake("ffuf", "say(':: Progress: [6/6] :: Job [1/1] :: 9 req/sec :: Duration: [0:00:06] :: Errors: 6 ::')")
     with pytest.raises(tools.ToolError, match="6 requests got no answer"):
         run("ffuf", context(site)[0], wordlist=wordlist)
@@ -349,9 +338,9 @@ def test_stop_ends_the_tool_and_keeps_what_it_found(serve, fake, wordlist, tmp_p
 @pytest.mark.parametrize("crash", [True, False])
 def test_the_tool_ends_when_the_app_does(fake, tmp_path, crash):
     """Whether the app crashes or is closed, which ends its threads without any clean-up."""
-    fake("dirb", STARTS_ANOTHER + "say(os.getpid(), child.pid); time.sleep(60)")
+    fake("ffuf", STARTS_ANOTHER + "say(os.getpid(), child.pid); time.sleep(60)")
     code = ("import threading; from ktscan import tools; "
-            "threading.Thread(daemon=True, target=tools._execute, args=(threading.Event(), ['dirb'], "
+            "threading.Thread(daemon=True, target=tools._execute, args=(threading.Event(), ['ffuf'], "
             f"{str(tmp_path)!r}, lambda text: print(text, flush=True))).start(); input()")
     with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, cwd=Path(__file__).parent.parent) as app:
@@ -403,6 +392,15 @@ def test_rustscan_feeds_nmap(fake, monkeypatch):
     assert asked[0][:3] == ("nginx", "1.18.0", "cpe:/a:igor_sysoev:nginx:1.18.0")
 
 
+def test_software_that_the_scan_already_knows_is_not_looked_up_again(fake, monkeypatch):
+    fake("nmap", NMAP)
+    ctx, found = context("http://127.0.0.1:8000/")
+    ctx.known_software = [("Nginx", "1.18.0 (Ubuntu)", "cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*")]
+    monkeypatch.setattr(ctx.lookup, "assess", lambda *args: pytest.fail("looked up again"))
+    run("ports", ctx, ports="own", list="8000,9100")
+    assert not ctx.technologies and "nginx 1.18.0" in found[0].evidence
+
+
 def test_nmap_alone_and_no_open_ports(fake):
     nmap = fake("nmap", NMAP)
     ctx, found = context("http://127.0.0.1:8000/")
@@ -438,6 +436,11 @@ GOOD = "id: a\n\ninfo:\n  name: A\n  reference:\n    - https://x.example\n\nhttp
     (GOOD + "      - '{{BaseURL}}/logout?next=x'\n", False), (GOOD + '      - "https://api.example/x"\n', False),
     (GOOD + '      - "{{RootURL}}"\n      - "{{BaseURL}}?a=1"\n', True), (GOOD + '      - "/a"\n', False),
     (GOOD + '      - "{{RootURL}}@other.example/"\n', False), (GOOD + '      - "{{RootURL}}.other.example"\n', False),
+    (GOOD + '      - "{{BaseURL}}@other.example/"\n', False), (GOOD + '      - "{{BaseURL}}:9091/x"\n', False),
+    (GOOD + '      - "{{BaseURL}}{{p}}"\n    payloads:\n      p:\n        - "/.env"  # one\n        - "/a"\n', True),
+    (GOOD + '      - "{{BaseURL}}{{p}}"\n    payloads:\n      p:\n        - "/.env"\n        - "@evil"\n', False),
+    (GOOD + '      - "{{BaseURL}}{{p}}"\n    payloads:\n      p:\n        - "/x?a=delete"\n', False),
+    (GOOD + '      - "{{BaseURL}}{{read}}"\n', False), (GOOD + '      - "{{BaseURL}}" # all\n', True),
     (GOOD + '      - "{{BaseURL}}/a"\n      - "{{found}}"\n', False), (GOOD + '      - "http://{{Host}}:81"\n', False),
     (GOOD.replace("GET", "DELETE") + '      - "{{BaseURL}}/a"\n', False), ("id: a\ninfo:\n  name: x\n", False),
     ("self-contained: true\n" + GOOD + '      - "{{BaseURL}}/a"\n', False),
@@ -457,7 +460,7 @@ MATCH = {"template": "http/exposures/configs/git-config.yaml", "template-id": "g
     "description": "Git configuration was detected.", "severity": "medium", "metadata": {"max-request": 1},
     "classification": {"cve-id": None, "cwe-id": ["cwe-200"],
                        "cvss-metrics": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", "cvss-score": 5.3}},
-    "type": "http", "host": "127.0.0.1", "matched-at": "BASE.git/config?a=1", "extracted-results": ["hunter2secret"],
+    "type": "http", "host": "127.0.0.1", "matched-at": "BASE//.git/config?a=1", "extracted-results": ["hunter2secret"],
     "curl-command": f"curl -H 'Cookie: sid={SECRET}'", "matcher-status": True}
 
 
@@ -475,9 +478,10 @@ def templates():
 
 
 def test_nuclei_findings(serve, fake, templates):
-    bare = {"template-id": "x", "matched-at": "BASEx", "info": {"name": "X", "severity": "critical"}}
-    lines = [MATCH, MATCH, bare, bare | {"matched-at": "http://other.example/"}, {"template-id": 1},
-             bare | {"template-id": "i", "info": MATCH["info"] | {"name": "I", "severity": "info"}},
+    bare = {"template-id": "x", "matched-at": "BASE/x", "info": {"name": "X", "severity": "critical"}}
+    worse = MATCH | {"template-id": "g2", "info": MATCH["info"] | {"name": "Git again", "severity": "high"}}
+    lines = [MATCH, MATCH, worse, bare, bare | {"matched-at": "http://other.example/"}, {"template-id": 1},
+             bare | {"template-id": "i", "info": MATCH["info"] | {"name": "I", "severity": "info", "tags": []}},
              {"duration": "0:00:11", "percent": "100", "requests": "555"}]
     called = fake("nuclei", f"for line in {json.dumps([json.dumps(line) for line in lines])}:\n"
                             "    say(line.replace('BASE', args[1]))\nsay('{broken')")
@@ -485,7 +489,9 @@ def test_nuclei_findings(serve, fake, templates):
     ctx, found = context(site, f"sid={SECRET}")
     assert run("nuclei", ctx) == "Finished. 3 issue(s) found."
     git, bare, info = found
-    assert (git.kind, git.severity, git.cwe, git.source) == ("nuclei-git-config", "Medium", "CWE-200", "nuclei")
+    # Two templates for one exposed file are one finding, worded after the worse of them.
+    assert (git.kind, git.title, git.cwe, git.source) == ("nuclei-g2", "Git again", "CWE-200", "nuclei")
+    assert git.severity == "Medium" and "Also matched: Git Configuration - Detect" in git.evidence
     assert git.url == site + ".git/config" and "a=1" in git.evidence and git.vector.startswith("CVSS:3.1")
     assert "hunter2" not in repr(found) and SECRET not in repr(found) and "can be a secret" in git.evidence
     assert bare.severity == "Critical" and info.severity == "Info" and not info.vector
@@ -512,7 +518,150 @@ def test_nuclei_that_gave_up_is_not_called_finished(serve, fake, templates):
         run("nuclei", context(serve(Site))[0])
 
 
+# wafw00f and sslscan
+
+@pytest.mark.parametrize("answer, said, evidence", [
+    ([{"url": "x", "detected": False, "firewall": "None", "manufacturer": "None"}], "No firewall", None),
+    ([{"url": "x", "detected": True, "firewall": "Cloudflare", "manufacturer": "Cloudflare Inc.", "trigger_url": "y"}],
+     "found: Cloudflare (Cloudflare Inc.)", "recognised: Cloudflare"),
+    ([{"url": "x", "detected": True, "firewall": "Generic", "manufacturer": "Unknown"}], "may be a firewall", "did not recog"),
+    ([], None, None)])
+def test_firewall(serve, fake, answer, said, evidence):
+    fake("wafw00f", f"open(args[args.index('-o') + 1], 'w').write({json.dumps(json.dumps(answer))})")
+    ctx, found = context(serve(Site))
+    if said is None:
+        with pytest.raises(tools.ToolError, match="did not answer"):
+            run("waf", ctx)
+        return
+    assert said in run("waf", ctx) and bool(found) == bool(evidence) == bool(ctx.gaps)
+    assert not evidence or evidence in found[0].evidence and found[0].severity == "Info"
+
+
+# As sslscan 2.1 writes it, for a server with every weakness.
+SSLSCAN = """<?xml version="1.0" encoding="UTF-8"?><document title="SSLScan Results"><ssltest host="a" port="443">
+<protocol type="ssl" version="3" enabled="1" /><protocol type="tls" version="1.0" enabled="1" />
+<protocol type="tls" version="1.1" enabled="0" /><protocol type="tls" version="1.2" enabled="1" />
+<renegotiation supported="1" secure="0" /><compression supported="1" /><heartbleed sslversion="TLSv1.2" vulnerable="1" />
+<cipher status="accepted" sslversion="TLSv1.2" bits="112" cipher="DES-CBC3-SHA" strength="medium" />
+<cipher status="accepted" sslversion="TLSv1.2" bits="128" cipher="AES128-SHA" strength="acceptable" />
+<cipher status="accepted" sslversion="TLSv1.2" bits="256" cipher="ECDHE-RSA-AES256-GCM-SHA384" strength="strong" />
+<cipher status="accepted" sslversion="TLSv1.3" bits="256" cipher="TLS_AES_256_GCM_SHA384" strength="strong" />
+<certificates><certificate type="short"><signature-algorithm>sha1WithRSAEncryption</signature-algorithm>
+<pk error="false" type="RSA" bits="1024" /></certificate></certificates></ssltest></document>"""
+
+
+def test_tls_weaknesses(serve, fake):
+    fake("sslscan", f"open(next(a for a in args if a.startswith('--xml='))[6:], 'w').write({SSLSCAN!r})")
+    ctx, found = context(serve(Site, demo_site.certificate()))
+    assert run("tls", ctx) == "Finished. 9 weakness(es) found."
+    assert [(f.kind, f.param) for f in found] == [
+        ("tls-old", "SSL 3"), ("tls-old", "TLS 1.0"), ("tls-weak-cipher", ""), ("tls-no-forward-secrecy", ""),
+        ("tls-heartbleed", ""), ("tls-setting", "Renegotiation"), ("tls-setting", "Compression"),
+        ("tls-weak-key", "Key"), ("tls-weak-key", "Signature")]
+    assert "DES-CBC3" in found[2].evidence and "AES128" not in found[2].evidence
+    assert "AES128-SHA" in found[3].evidence and "ECDHE" not in found[3].evidence and "TLS_AES" not in found[3].evidence
+    fake("sslscan", "")
+    with pytest.raises(tools.ToolError, match="may not have answered"):
+        run("tls", ctx)
+
+
+# WPScan
+
+class Blog(Site):
+    def do_GET(self):
+        page = ('<html><head><meta name="generator" content="WordPress 5.8.1">'
+                '<link rel="stylesheet" href="/wp-content/plugins/contact-form-7/includes/css/styles.css?ver=5.4.1">'
+                '<link rel="stylesheet" href="/wp-content/themes/bakery/style.css"><script src="/wp-includes/js/x.js">'
+                "</script></head><body>Blog</body></html>").encode()
+        home = self.path.partition("?")[0] == "/"
+        self.send_response(200 if home else 404)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(page) if home else 0))
+        self.end_headers()
+        self.wfile.write(page if home else b"")
+    do_POST = do_HEAD = do_GET
+
+
+def wp_part(slug, version, **more):
+    return {"slug": slug, "location": f"BASE/wp-content/plugins/{slug}/", "latest_version": "9.0", "outdated": True,
+            "error_log_url": None, "vulnerabilities": [], "version": version and {"number": version}} | more
+
+
+# With the fields that WPScan 4 writes, taken from its source.
+WPSCAN = {
+    "interesting_findings": [
+        {"url": "BASE/", "to_s": "Headers", "type": "headers", "found_by": "Headers"},
+        {"url": "BASE/xmlrpc.php", "to_s": "XML-RPC seems to be enabled", "type": "xmlrpc", "found_by": "Direct Access"},
+        {"url": "BASE/wp-content/uploads/dump.sql", "to_s": "SQL Dump found", "type": "upload_sql_dump", "found_by": "x"}],
+    "version": {"number": "5.8.1", "status": "insecure", "vulnerabilities": []},
+    "main_theme": wp_part("bakery", "1.0", error_log_url="BASE/wp-content/themes/bakery/error_log", outdated=False,
+                          parents=[wp_part("parent", None, outdated=False)]),
+    "plugins": {"old": wp_part("old", "1.0"), "bad": wp_part("bad", "2.0", vulnerabilities=[
+        {"title": "Bad < 2.1 - SQL Injection", "fixed_in": "2.1", "references": {"cve": ["2024-1234"]}},
+        {"title": "Bad - XSS", "fixed_in": None, "references": {"url": ["https://x.example"]},
+         "cvss": {"score": "9.8", "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}])},
+    "config_backups": {"BASE/wp-config.php.bak": {"found_by": "Direct Access"}}, "db_exports": {},
+    "vuln_api": {"plan": "free", "requests_remaining": 0}}
+
+
+def fake_wpscan(fake, answer, code=5):
+    return fake("wpscan", "if '--update' in args: sys.exit()\n"
+                f"text = {json.dumps(json.dumps(answer))}.replace('BASE/', args[args.index('--url') + 1])\n"
+                f"open(args[args.index('-o') + 1], 'w').write(text); sys.exit({code})")
+
+
+def test_wpscan_findings(serve, fake, monkeypatch):
+    called, site = fake_wpscan(fake, WPSCAN), serve(Site)
+    ctx, found = context(site, f"sid={SECRET}")
+    monkeypatch.setattr(ctx.lookup, "assess", lambda *args: [])
+    assert run("wpscan", ctx, token="key-1") == "Finished. 2 plugin(s) and 2 theme(s) seen, 6 issue(s) found."
+    args, environment, _ = called()
+    assert SECRET not in str(called()) and "key-1" not in str(args) and environment["WPSCAN_API_TOKEN"] == "key-1"
+    assert Path(environment["HOME"]) == tools._wpscan_home() and "WPScan ran without the login." in ctx.gaps
+    assert any("no lookups left" in gap for gap in ctx.gaps) and ctx.technologies == [("WordPress", "5.8.1", "")]
+    by_title = {f.title: f for f in found}
+    assert set(by_title) == {
+        "WordPress plugin old 1.0 is not the latest release", "WordPress plugin bad 2.0 has 2 known flaws",
+        "Error log of a WordPress theme is exposed", "Backup of the WordPress settings is exposed",
+        "WordPress XML-RPC is open to everyone", "Database dump is exposed"}
+    bad = by_title["WordPress plugin bad 2.0 has 2 known flaws"]
+    assert bad.severity == "Critical" and "SQL Injection (fixed in 2.1, CVE-2024-1234)" in bad.evidence
+    assert "no fix known, https://x.example" in bad.evidence and bad.source == "WPScan"
+    assert by_title["Backup of the WordPress settings is exposed"].url == site + "wp-config.php.bak"
+
+
+def test_wpscan_on_another_site_or_without_its_data(serve, fake):
+    fake_wpscan(fake, {"scan_aborted": "The remote website is up, but does not seem to be running WordPress."}, 4)
+    ctx, found = context(serve(Site))
+    assert "does not run WordPress" in run("wpscan", ctx) and not found
+    fake_wpscan(fake, {"scan_aborted": "The url supplied seems to be down"}, 4)
+    with pytest.raises(tools.ToolError, match="gave up: The url supplied"):
+        run("wpscan", ctx)
+    fake_wpscan(fake, {"scan_aborted": "Unable to identify the wp-content dir, please supply it"}, 4)
+    with pytest.raises(tools.ToolError, match="could not be found"):
+        run("wpscan", ctx)
+    fake("wpscan", "sys.exit('no network')")
+    with pytest.raises(tools.ToolError, match="could not be downloaded.*no network"):
+        run("wpscan", ctx)
+
+
 # In the app
+
+def test_the_same_exposed_file_is_one_issue(window, serve, fake, templates, tmp_path):
+    env = MATCH | {"template-id": "laravel-env", "matched-at": "BASE//.env",
+                   "info": MATCH["info"] | {"name": "Laravel .env", "severity": "high"}}
+    fake("nuclei", f"for line in {json.dumps([json.dumps(line) for line in (env, env | {'template-id': 'b'}, MATCH)])}:\n"
+                   "    say(line.replace('BASE', args[1]))\nsay('{\"percent\": \"100\", \"requests\": \"9\"}')")
+    window.preferences.pages.setValue(1)
+    window.ticks["nuclei"].setChecked(True)
+    scan(window, serve(demo_site.Bakery))
+    issues = {f["url"].rpartition("8")[2].partition("/")[2]: f for f in window.db.findings(window.scan_id)
+              if f["kind"].startswith(("exposed-env", "exposed-git", "nuclei"))}
+    assert len(issues) == 2 and all(f["source"] == "Python checks, nuclei" for f in issues.values()), dict(issues)
+    assert "nuclei: Finished. 2 issue(s) found." in shown(window)
+    assert [row[2] for row in shown(window)["nuclei: Finished. 2 issue(s) found."]] == [
+        "Laravel .env", "Git Configuration - Detect"]
+
 
 def shown(window):
     """The Results table on the Tools page: {tool and its closing message: rows}."""
@@ -522,17 +671,16 @@ def shown(window):
 
 def test_ticked_tools_run_in_the_scan_and_show_their_results(window, serve, fake, wordlist, tmp_path):
     called = fake("ffuf", FFUF)
-    fake("dirb", "sys.exit(1)")
+    fake("sslscan", "sys.exit(1)")
     fake("nmap", "say('Discovered open port 80/tcp on 127.0.0.1'); sys.exit(1)")
     site, card = serve(Site), window.tools.cards["ffuf"]
-    for key in ("ffuf", "dirb"):
-        window.tools.cards[key]._choose_list(wordlist)
+    window.tools.cards["ffuf"]._choose_list(wordlist)
     window.preferences.pages.setValue(1)
     scan(window, site)
     assert not shown(window) and "Tool results" not in report.to_html(window.db.scan(window.scan_id), [], [], [])
     before = window.issues.model.rowCount()
 
-    for key in ("ports", "ffuf", "dirb"):
+    for key in ("ports", "tls", "ffuf"):
         window.ticks[key].setChecked(True)
     window.login_toggle.setChecked(True)
     window.cookie.setText(f"sid={SECRET}")
@@ -546,17 +694,17 @@ def test_ticked_tools_run_in_the_scan_and_show_their_results(window, serve, fake
     scan(window, site)
     assert window.db.scan(window.scan_id)["status"] == "done"  # a tool that fails does not fail the scan
     assert window.issues.model.rowCount() == before + 3 and SECRET not in str(called()[0])
-    ports, ffuf, dirb = shown(window).items()
+    ports, tls, ffuf = shown(window).items()
     assert ports[0].startswith("Port scan: nmap stopped with an error") and ports[1][0][:2] == ["Port 80 is open", "80/tcp"]
-    assert ffuf[0].startswith("ffuf: Finished. 2 address(es) listed.") and len(ffuf[1]) == 2
+    assert ffuf[0].startswith("ffuf: Finished. 2 new address(es) listed.") and len(ffuf[1]) == 2
     assert ffuf[1][0][2].startswith("answered ")
-    assert dirb == ("dirb: dirb stopped with an error: code 1", [])
-    assert "ffuf: 2 address(es) listed." in window.overview.status.text()
+    assert tls == ("sslscan: Finished. The site is served over plain HTTP, so there is no encryption to test.", [])
+    assert "ffuf: 2 new address(es) listed." in window.overview.status.text()
 
     window.export_report(tmp_path / "r.html")
     html = (tmp_path / "r.html").read_text()
     results = html.partition("<h2>Tool results</h2>")[2].partition("<h2>")[0]
-    for text in ("<h3>Port scan</h3>", "<td>80/tcp</td>", "<h3>ffuf</h3>", "answered 403", "-fc 500", "ran without the login"):
+    for text in ("<h3>Port scan</h3>", "<td>80/tcp</td>", "<h3>ffuf</h3>", "answered 403", "-fc 500"):
         assert text in results, text
     assert SECRET not in html and "Security headers" in html
     window.open_scan(window.scan_id - 1)
@@ -653,16 +801,37 @@ def test_real_ffuf(serve, wordlist, over):
     assert not any("logout" in path or "delete" in path for _, path, *_ in Site.seen)
 
 
-@installed("dirb")
-def test_real_dirb(serve, wordlist):
-    site = serve(Site)
-    ctx, found = context(site, f"sid={SECRET}", rate=20)
-    ctx.home
-    Site.seen.clear()
-    assert run("dirb", ctx, 20, wordlist=wordlist, recursive=True, extensions="php", flags="-f").startswith("Finished")
-    assert {f.url for f in found} == {site + "admin/", site + "login", site + "admin/login"}
-    assert {cookie for _, _, cookie, _ in Site.seen} == {None} and paced(20)
-    assert not any("logout" in path or "delete" in path for _, path, *_ in Site.seen)
+@installed("sslscan")
+def test_real_sslscan(serve):
+    ctx, found = context(serve(demo_site.Bakery, demo_site.certificate()))
+    assert run("tls", ctx).startswith("Finished")
+    assert {"TLS 1.0", "TLS 1.1"} <= {f.param for f in found if f.kind == "tls-old"}
+    assert "tls-no-forward-secrecy" in {f.kind for f in found} and "tls-heartbleed" not in {f.kind for f in found}
+
+
+@installed("wafw00f")
+def test_real_wafw00f(serve):
+    assert run("waf", context(serve(demo_site.Bakery))[0]) == "Finished. No firewall was recognised."
+
+    class Guarded(Site):
+        def end_headers(self):
+            self.send_header("Server", "cloudflare")
+            self.send_header("cf-ray", "1")
+            super().end_headers()
+    ctx, found = context(serve(Guarded))
+    assert "Cloudflare" in run("waf", ctx) and found[0].kind == "firewall" and "may have missed" in ctx.gaps[0]
+
+
+@installed("wpscan")
+def test_real_wpscan(serve):
+    """It needs the internet for its data, so without that it can only be checked that it says so."""
+    try:
+        assert "does not run WordPress" in run("wpscan", context(serve(Site))[0])
+        ctx, found = context(serve(Blog))
+        assert "1 plugin(s)" in run("wpscan", ctx)
+        assert ctx.technologies[0][:2] == ("WordPress", "5.8.1")
+    except tools.ToolError as error:
+        assert "could not be downloaded" in str(error)
 
 
 @installed("nmap")

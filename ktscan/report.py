@@ -38,6 +38,13 @@ def to_json(scan, findings, technologies, pages, screenshots={}):
     }, indent=2, ensure_ascii=False)
 
 
+def count(findings, severity):
+    """How many findings have this severity, and how many of them are only a guess, such as from a version number."""
+    found = [f["confidence"] for f in findings if f["severity"] == severity]
+    unsure = found.count("Unconfirmed")
+    return f"{len(found)} ({unsure} unconfirmed)" if unsure else str(len(found))
+
+
 def badge(severity, text):
     background, color = SEVERITY[severity]
     return f'<span class="badge" style="background:{background};color:{color}">{escape(text)}</span>'
@@ -170,7 +177,7 @@ def coverage_html(scan):
 
 def to_html(scan, findings, technologies, pages, screenshots={}, false_positives=0):
     """Everything from the scanned site is escaped, and its URLs are shown as text rather than links."""
-    counts = " ".join(badge(s, f"{s} {sum(f['severity'] == s for f in findings)}") for s in SEVERITIES)
+    counts = " ".join(badge(s, f"{s} {count(findings, s)}") for s in SEVERITIES)
     tech = "".join(f"<li>{escape(t['name'])} {escape(t['version'])}</li>" for t in technologies)
     removed = (f"<p class=muted>{false_positives} issue(s) judged to be false positives are not listed.</p>"
                if false_positives else "")

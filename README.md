@@ -71,21 +71,26 @@ KTScan can run well-known command-line tools as part of a scan. Tick the ones yo
 | Tool | What it does |
 | --- | --- |
 | **Port scan** | [RustScan](https://github.com/RustScan/RustScan) finds open ports and [nmap](https://nmap.org) names the software behind them, which is then checked for known CVEs. Without RustScan, nmap does both. |
-| **[ffuf](https://github.com/ffuf/ffuf)** and **[dirb](https://www.kali.org/tools/dirb/)** | Guess the names of files and folders from a wordlist. |
+| **[wafw00f](https://github.com/EnableSecurity/wafw00f)** | Looks for a firewall in front of the site, which can block the other tools and make a scan look cleaner than it is. |
+| **[sslscan](https://github.com/rbsec/sslscan)** | Tests an `https://` site for weak ciphers, very old SSL versions, weak keys and Heartbleed. |
 | **[nuclei](https://github.com/projectdiscovery/nuclei)** | Tests for thousands of known flaws with templates from its community. |
+| **[WPScan](https://wpscan.com)** | Looks for outdated plugins and themes, forgotten backups and other known problems of WordPress. It stops at once on any other site. |
+| **[ffuf](https://github.com/ffuf/ffuf)** | Guesses the names of files and folders from a wordlist, and lists only those that the rest of the scan did not find. |
 
 1. Tick the tools and press **Scan**. They run one after another, after the normal checks. KTScan remembers the ticks. **Stop** ends the whole scan and keeps what was found.
 2. See what each tool found on the **Tools** page and under **Tool results** in the report. It is also listed in **Issues**.
 3. To change how a tool runs, edit its settings on the **Tools** page before you scan. The exact command is shown there. **Restore defaults** resets the settings.
 
 - **They are louder than a normal scan.** The owner's monitoring can notice them, and they can slow the site down. nuclei sends real test attacks, and although KTScan leaves out the templates known to change data, it cannot promise to recognise all of them.
-- They stay on the host of the scan. ffuf, dirb and nuclei obey the request limit from **Settings**; the port scan has its own speed. If a site is behind a CDN, a port scan reaches the CDN's servers.
+- They stay on the host of the scan. nuclei, WPScan, sslscan and ffuf obey the request limit from **Settings**; the port scan has its own speed, and wafw00f sends only about seven requests. If a site is behind a CDN, a port scan reaches the CDN's servers.
 - **More flags** accepts only flags that cannot change the target, write files or lift the limits.
 - **Wordlists:** choose one from `/usr/share/wordlists`, `/usr/share/dirb` or `/usr/share/seclists` (`sudo apt install seclists`, about 1.9 GB), or your own. Words that could log out or delete something are left out.
-- KTScan requests each address that ffuf or dirb finds again, and leaves it out if a made-up address gets the same answer.
+- KTScan requests each address that ffuf finds again, and leaves it out if a made-up address gets the same answer.
 - nuclei runs without its callback server, and without templates known to change data, guess passwords, overload the server or contact other sites. Its templates are downloaded once, from GitHub; press **Update templates** to refresh them.
-- In a logged-in scan, ffuf and nuclei use the login. dirb always runs logged out, because it can take a login only on its command line, where other users of the computer could see it.
-- Ubuntu does not package RustScan and nuclei. KTScan shows which tools are missing and how to install them.
+- **WPScan** needs an API key to know which plugins and themes have known flaws. A free one from [wpscan.com](https://wpscan.com/register) allows 25 lookups a day. Paste it on the **Tools** page; it is stored in the app's settings file. WPScan's licence allows its use in penetration tests, but not as part of a product that you sell.
+- If a tool reports an exposed file that KTScan already found, such as `.env`, it is added to that issue instead of listed again.
+- In a logged-in scan, ffuf and nuclei use the login. The others run logged out.
+- Ubuntu does not package RustScan, nuclei and WPScan. KTScan shows which tools are missing and how to install them.
 
 ## Screenshots
 
@@ -104,7 +109,7 @@ Pages load content from other sites, such as fonts and scripts, as they would fo
 
 ## Privacy
 
-There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. The templates of nuclei come from GitHub. Scans and screenshots are stored only on your computer, in `~/.local/share/ktscan`.
+There is no telemetry. Version lookups send only product names and versions to [endoflife.date](https://endoflife.date) and the [NVD](https://nvd.nist.gov), never the target address. The templates of nuclei come from GitHub. WPScan, if you use it, downloads its data from wpscan.org, and with an API key it sends the names of the plugins and themes it saw to wpscan.com. Scans and screenshots are stored only on your computer, in `~/.local/share/ktscan`.
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 

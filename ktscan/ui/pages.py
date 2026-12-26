@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLay
                                QVBoxLayout)
 
 from ..db import ACCESS, DATA_DIR, STATUS
+from ..report import count as counted
 from ..scoring import SEVERITIES, severity_for
 from .widgets import Badge, Card, Page, button, label, row, text_box
 
@@ -18,7 +19,7 @@ class OverviewPage(Page):
         self.shown_scan = None
         self.subtitle = label("Enter a URL above to start your first scan.", "muted", wrap=True)
         self.box.addWidget(self.subtitle)
-        self.counts, grid = {}, QGridLayout()
+        self.counts, self.unsure, grid = {}, {}, QGridLayout()
         grid.setSpacing(12)
         for column, severity in enumerate(SEVERITIES):
             card, badge = Card(), Badge()
@@ -28,6 +29,8 @@ class OverviewPage(Page):
             show.setAccessibleName(f"View {severity} issues")
             card.box.addLayout(row(badge, None))
             card.box.addLayout(row(self.counts[severity], None, show))
+            self.unsure[severity] = label("", "muted")
+            card.box.addWidget(self.unsure[severity])
             grid.addWidget(card, 0, column)
         self.box.addLayout(grid)
 
@@ -68,7 +71,9 @@ class OverviewPage(Page):
         self.subtitle.setText(f"{scan['url']}  ·  started {scan['authorised_at']}{unfinished}" if scan else
                               "Enter a URL above to start your first scan.")
         for severity, count in self.counts.items():
-            count.setText(str(sum(f["severity"] == severity for f in findings)))
+            total, _, unsure = counted(findings, severity).partition(" ")
+            count.setText(total)
+            self.unsure[severity].setText(unsure.strip("()"))
         self.tech.clear()
         for tech in technologies:
             item = QListWidgetItem(f"{tech['name']}  {tech['version']}".strip())
@@ -291,8 +296,8 @@ class SettingsPage(Page):
         data = Card("Your data")
         where = label(f"Scans and screenshots, including any secrets a site exposes, are stored only on this computer, in {DATA_DIR}. "
                       "Pasted cookies and login headers are never saved. Version checks send only product names and "
-                      "versions to endoflife.date and the NVD. This product uses the NVD API but is not endorsed or "
-                      "certified by the NVD.", "muted", wrap=True)
+                      "versions to endoflife.date and the NVD, and WPScan, if you use it, sends the names of plugins and "
+                      "themes to wpscan.com. This product uses the NVD API but is not endorsed or certified by the NVD.", "muted", wrap=True)
         where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         data.box.addWidget(where)
         self.box.addWidget(data)

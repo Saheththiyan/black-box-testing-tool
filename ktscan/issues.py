@@ -41,6 +41,7 @@ DISCLOSURE, TLS = "Information disclosure", "Encryption"
 OUTDATED, VULNERABLE = "Deprecated version", "Known vulnerable component"
 CONTENT = "Page content"
 PORTS = "Open ports"
+PROTECTION = "Site protection"
 
 _WEAK = "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:A/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N"
 _CLICK = "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:A/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N"
@@ -128,7 +129,34 @@ RULES = {
     "found-path": Rule("Address found by guessing its name", DISCLOSURE,
                        "Remove it if it is not needed, or restrict who can open it."),
     "tls-old": Rule("Outdated TLS version is accepted", TLS, "Accept only TLS 1.2 and TLS 1.3.", "CWE-327", _NETWORK),
+    "tls-weak-cipher": Rule("Weak encryption cipher is accepted", TLS,
+                            "Accept only ciphers that use AES-GCM or ChaCha20.", "CWE-327", _NETWORK),
+    "tls-no-forward-secrecy": Rule("Encryption without forward secrecy is accepted", TLS,
+                                   "Accept only ciphers that start with ECDHE or DHE, so that a stolen key cannot open "
+                                   "traffic that was recorded earlier.", "CWE-327"),
+    "tls-heartbleed": Rule("Server is vulnerable to Heartbleed", TLS,
+                           "Update OpenSSL, then replace the certificate, its key and every password.", "CWE-126",
+                           _SECRET),
+    "tls-setting": Rule("TLS is set up in an unsafe way", TLS,
+                        "Turn off TLS compression and insecure renegotiation.", "CWE-327", _NETWORK),
+    "tls-weak-key": Rule("TLS certificate is weak", TLS,
+                         "Get a new certificate with a key of at least 2048 bits, signed with SHA-256.", "CWE-326",
+                         _NETWORK),
+    "firewall": Rule("A firewall protects the site", PROTECTION,
+                     "Nothing to fix. To test the site itself, let this computer through the firewall and scan again."),
+    "wp-component": Rule("WordPress plugin or theme has known flaws", VULNERABLE,
+                         "Update it, or remove it if it is not used. The score is only a default: follow the links and "
+                         "set the score of the worst flaw.", "CWE-1395", _LEAK, "Likely"),
+    "wp-file": Rule("Sensitive WordPress file is exposed", DISCLOSURE,
+                    "Delete the file, and change every password and key in it.", "CWE-538", _SECRET, "Likely"),
+    "wp-details": Rule("WordPress reveals internal details", DISCLOSURE,
+                       "Block access to this address, and turn off debugging on the live site.", "CWE-200", _LEAK,
+                       "Likely"),
+    "wp-feature": Rule("WordPress feature is open to everyone", DISCLOSURE,
+                       "Turn it off or restrict it if the site does not need it.", confidence="Likely"),
 }
+# Files that must not be public at all, so whatever a tool reports about such an address is the same issue.
+EXPOSED = ("exposed-env", "exposed-git", "exposed-status")
 
 
 def make(kind, url, evidence, source, **overrides):

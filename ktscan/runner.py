@@ -1,12 +1,15 @@
 """Runs scans in the background, one job at a time, so the window never freezes."""
+import re
 import threading
 from copy import deepcopy
+from dataclasses import replace
 
 import requests
 from PySide6.QtCore import QObject, Signal
 
 from . import screenshots, tools, zap
 from .checks import CHECKS, Context
+from .issues import EXPOSED
 from .lookup import Lookup
 from .net import Client, OutOfScope, Stopped, join
 
@@ -87,6 +90,27 @@ def connect(ctx):
     return home
 
 
+# ZAP's rules about files that must not be public.
+ZAP_FILES = ("zap-40034", "zap-40035", "zap-41")
+
+
+def _as_known(finding, found):
+    """If a tool reports a file that KTScan's own checks already did, return it as that same issue."""
+    if finding.kind.startswith("nuclei-") or finding.kind in ZAP_FILES:
+        for issue in found:
+            if issue.kind in EXPOSED and _file(issue.url) == _file(finding.url):
+                return replace(finding, kind=issue.kind, url=issue.url, param=issue.param,
+                               evidence=f"{finding.title}\n{finding.evidence}")
+    return finding
+
+
+def _file(url):
+    """The address, or for anything inside a Git repository the repository."""
+    url = re.sub(r"(?<!:)//+", "/", url.partition("?")[0])
+    folder, git, _ = url.partition("/.git/")
+    return folder + git
+
+
 class ChecksJob(ThreadJob):
     """One scan: the Python checks, then the extra tools and the deep scan if they are ticked."""
 
@@ -101,13 +125,19 @@ class ChecksJob(ThreadJob):
         self.deep_result = {"done": False, "text": "Not reached."}
 
     def work(self):
-        found = {}
+        found, known = {}, set()  # known are the addresses seen so far
 
         def add(finding):
+            finding = _as_known(finding, found.values())
             found.setdefault((finding.kind, finding.url, finding.param), finding)
+            known.add(finding.url)
             self.finding.emit(finding)
-        ctx = Context(self.client, add, self.log.emit, self.technology.emit, self._lookup(),
-                      self.page.emit, self.max_pages)
+
+        def page(url, access):
+            known.add(url)
+            self.page.emit(url, access)
+        ctx = Context(self.client, add, self.log.emit, self.technology.emit, self._lookup(), page, self.max_pages)
+        ctx.known = known
         checks = {label: "Not reached" for label, _ in CHECKS}
         runs = [{"tool": tools.TOOLS[key].title, "text": "Not reached.", "gaps": [],
                  "command": self._command(key, self.client.target, bool(self.client.session))} for key in self.extra]
@@ -153,7 +183,7 @@ class ChecksJob(ThreadJob):
                     raise
                 return f"{message} You stopped it before all screenshots were taken."
         for number, (key, run) in enumerate(zip(self.extra, runs), 1):
-            self._run_tool(key, run)
+            self._run_tool(key, run, ctx)
             notes.append(f"{run['tool']}: {run['text'].removeprefix('Finished. ')}")
             self.log.emit(notes[-1])
             self._cover(ctx, checks, runs[:number])  # so that its results show while the scan goes on
@@ -167,12 +197,13 @@ class ChecksJob(ThreadJob):
     def _command(self, key, site, login):
         return self.client.session.redact(tools.command_text(key, self.extra[key], site, self.rate, login))
 
-    def _run_tool(self, key, run):
+    def _run_tool(self, key, run, scan):
         """Run one extra tool and note in run how it went. Its failure is noted, not raised, as in _deep_scan."""
         self.progress.emit(0, 0, run["tool"])
         self.log.emit(f"{run['tool']}…")
         # Its own context, so that what the checks found is not looked up and listed again as the tool's.
-        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit, self._lookup())
+        ctx = Context(self.client, scan.add, self.log.emit, self.technology.emit, self._lookup())
+        ctx.known, ctx.known_software = scan.known, scan.technologies
         run["text"] = "Stopped early."
         try:
             if key != "ports":  # a port scan does not need the site to work

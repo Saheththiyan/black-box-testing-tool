@@ -11,7 +11,8 @@ ENTRY="$SHARE/applications/ktscan.desktop"
 COMMAND=/usr/local/bin/ktscan
 OLD=black-box-testing-tool  # the name before KTScan
 LIBRARIES=(python3-venv libglib2.0-0 libfontconfig1 libwayland-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libdbus-1-3 fonts-dejavu-core xvfb)
-TOOLS=(nmap rustscan ffuf dirb nuclei wordlists)  # optional, for the Tools page
+# Optional, for the Tools page. KTScan does not run dirb, but its small package has the wordlist that ffuf uses.
+TOOLS=(nmap rustscan wafw00f sslscan nuclei wpscan ffuf dirb wordlists)
 SUDO=sudo; [[ $EUID -eq 0 ]] && SUDO=""
 
 ask() {
@@ -24,7 +25,7 @@ ask() {
 
 uninstall() {
     ask "Remove KTScan's program files, command and menu entry?" || exit 0
-    rm -rf -- "$DATA_DIR/venv" "$DATA_DIR/app" "$DATA_DIR/nuclei"
+    rm -rf -- "$DATA_DIR/venv" "$DATA_DIR/app" "$DATA_DIR/nuclei" "$DATA_DIR/wpscan"
     rm -f -- "$ENTRY"
     [[ -L "$COMMAND" ]] && $SUDO rm -f -- "$COMMAND"
     echo "Removed. System packages were left installed."
@@ -106,7 +107,7 @@ main() {
     ask "Continue?" || exit 0
     # --yes answers only the question above.
     if [[ $with_tools == 0 && "${ASSUME_YES:-}" != 1 ]] \
-        && ask "Also install the optional extra tools, about 400 MB (${TOOLS[*]})?"; then
+        && ask "Also install the optional extra tools, about 500 MB (${TOOLS[*]})?"; then
         with_tools=1
     fi
 
