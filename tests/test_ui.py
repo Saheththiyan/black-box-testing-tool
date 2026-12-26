@@ -212,10 +212,12 @@ def test_several_sites(window, serve):
     window.url.setText(f"{first} {second}")
     window.scan_button.click()
     states = {s["url"]: s["status"] for s in window.db.scans()}
+    window.db.db.execute("UPDATE scans SET authorised_at = 'entered' WHERE status = 'queued'")
     assert states == {first: "running", second: "queued"} and window.scan_button.text() == "Stop"
     wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive(), 40)
     scans = {s["url"]: s for s in window.db.scans()}
     assert {s["status"] for s in scans.values()} == {"done"}
+    assert "entered" not in {s["authorised_at"] for s in scans.values()}  # the time is that of the real start
     assert window.scan_id == scans[second]["id"] and "Site 2 of 2: Finished" in window.overview.status.text()
     assert all(f["url"].startswith(url) for url in scans for f in window.db.findings(scans[url]["id"]))
     assert len(window.db.findings(scans[first]["id"])) > len(window.db.findings(scans[second]["id"]))

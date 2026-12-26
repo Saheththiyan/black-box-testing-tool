@@ -77,6 +77,11 @@ class Database:
         return self.db.execute("INSERT INTO scans (url, authorised_at, uid, status) VALUES (?, ?, ?, ?)",
                                (url, now, str(uuid.uuid4()), status)).lastrowid
 
+    def start_scan(self, scan_id):
+        """Note when a waiting scan really started."""
+        self.db.execute("UPDATE scans SET status = 'running', authorised_at = ? WHERE id = ? AND status = 'queued'",
+                        (datetime.now().isoformat(" ", "seconds"), scan_id))
+
     def set_status(self, scan_id, status):
         self.db.execute("UPDATE scans SET status = ? WHERE id = ?", (status, scan_id))
 

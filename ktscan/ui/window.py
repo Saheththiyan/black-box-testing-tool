@@ -430,7 +430,7 @@ class Window(QMainWindow):
     def _sync(self):
         running = bool(self.runner.current)
         if running and self.runner.current.key == "checks":
-            self.db.set_status(self.runner.current.scan_id, "running")
+            self.db.start_scan(self.runner.current.scan_id)
             self._load_history()
         self.scan_button.setText("Stop" if running else "Scan")
         self.url.setEnabled(not running)
