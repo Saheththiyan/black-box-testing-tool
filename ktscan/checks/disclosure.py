@@ -63,6 +63,8 @@ def error_pages(ctx):
 
 def robots(ctx):
     response = ctx.client.get("/robots.txt")
+    # Both have been read by now, and most sites have them, so the tools that guess need not list them.
+    ctx.known |= {ctx.target.origin + "/robots.txt", ctx.target.origin + "/sitemap.xml"}
     if response.status_code == 200 and "html" not in response.headers.get("Content-Type", ""):
         paths = re.findall(r"^\s*Disallow:\s*(/\S+)", response.text, re.I | re.M)
         if paths:
@@ -98,14 +100,17 @@ def exposed_files(ctx):
 
 def directory_listing(ctx):
     """Look at the folders that hold the pages' own assets."""
-    folders = {}
+    folders = {}  # path: address
     for page in ctx.pages:
         for tag in BeautifulSoup(page.text, "html.parser").find_all(["script", "link", "img"]):
             url = join(page.url, tag.get("src") or tag.get("href") or "")
             path = urlsplit(url).path
             if ctx.client.in_scope(url) and path.count("/") > 1:
-                folders[urljoin(url, path.rpartition("/")[0] + "/")] = True
-    for url in list(folders)[:20]:
+                folder = path.rpartition("/")[0] + "/"
+                # The same folder on another port or over plain HTTP is mostly the same one, so it is not listed twice.
+                if folder not in folders or urlsplit(url)[:2] == urlsplit(page.url)[:2]:
+                    folders[folder] = urljoin(url, folder)
+    for url in list(folders.values())[:20]:
         try:
             response = ctx.client.get(url)
         except requests.RequestException:  # such as another port that does not answer

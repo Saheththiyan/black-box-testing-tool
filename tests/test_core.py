@@ -8,7 +8,7 @@ import pytest
 
 import demo_site
 from ktscan.checks import CHECKS, Context
-from ktscan.checks.disclosure import MAX_FOLDERS, _folders
+from ktscan.checks.disclosure import MAX_FOLDERS, _folders, directory_listing
 from ktscan.db import Database
 from ktscan.issues import RULES, make
 from ktscan.net import Client, OutOfScope, Session, parse_target, parse_targets
@@ -271,3 +271,21 @@ def test_database_merges_and_rescores():
     assert db.findings(scan)[0]["severity"] == "High"
     db.delete_scan(scan)
     assert not db.findings(scan)
+
+
+def test_a_folder_on_two_ports_is_listed_once(serve):
+    class Shop(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write((f"<title>Index of {self.path}</title>" if self.path.count("/") > 1 else
+                              f'<img src="{other}static/a.png"><img src="/static/b.png"><img src="{other}only/c.png">').encode())
+
+        def log_message(self, *args):
+            pass
+    other = serve(Shop)
+    found, url = [], serve(Shop)
+    ctx = Context(Client(parse_target(url), rate=1000), found.append, lambda text: None, max_pages=1)
+    directory_listing(ctx)
+    assert [f.url for f in found] == [url + "static/", other + "only/"]
