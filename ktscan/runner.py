@@ -169,30 +169,28 @@ class ChecksJob(ThreadJob):
             except (requests.RequestException, OutOfScope, OSError) as error:
                 checks[label] = f"Could not finish: {session.redact(str(error))[:200]}"
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
-        message, notes = self._session_after(ctx, home), []
+        message = self._session_after(ctx, home)
         if self.take_screenshots:  # before the tools and the deep scan, which can get blocked or leave test data
             self.progress.emit(len(CHECKS), len(CHECKS), "Taking screenshots")
             self.log.emit("Taking screenshots…")
             try:
                 screenshots.take(ctx, found.values(), self.screenshot.emit)
             except screenshots.ScreenshotError as error:
-                self.log.emit(str(error))
-                notes.append(f"No screenshots: {error}")
+                self.log.emit(f"No screenshots: {error}")
             except Stopped:  # every check has finished, so the scan itself is complete
                 if self.extra or self.deep:
                     raise
                 return f"{message} You stopped it before all screenshots were taken."
         for number, (key, run) in enumerate(zip(self.extra, runs), 1):
             self._run_tool(key, run, ctx)
-            notes.append(f"{run['tool']}: {run['text'].removeprefix('Finished. ')}")
-            self.log.emit(notes[-1])
+            self.log.emit(f"{run['tool']}: {run['text'].removeprefix('Finished. ')}")
             self._cover(ctx, checks, runs[:number])  # so that its results show while the scan goes on
         if self.deep:
-            notes.append(self._deep_scan(ctx))
+            self._deep_scan(ctx)
         if (self.extra or self.deep) and message == "Finished.":  # they can end the login too
             message = self._session_after(ctx, home)
         self.progress.emit(len(CHECKS), len(CHECKS), "Finished")
-        return " ".join([message, *notes])
+        return message  # what each tool found is in the log and on the Tools page
 
     def _command(self, key, site, login):
         return self.client.session.redact(tools.command_text(key, self.extra[key], site, self.rate, login))
@@ -230,9 +228,7 @@ class ChecksJob(ThreadJob):
             raise
         except (zap.ZapError, OSError) as error:
             self.deep_result = {"done": False, "text": self.client.session.redact(str(error))}
-        message = f"Deep scan: {self.deep_result['text']}"
-        self.log.emit(message)
-        return message
+        self.log.emit(f"Deep scan: {self.deep_result['text']}")
 
     def _session_after(self, ctx, home):
         if self.client.session:

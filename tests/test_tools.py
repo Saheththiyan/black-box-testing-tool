@@ -734,7 +734,8 @@ def test_ticked_tools_run_in_the_scan_and_show_their_results(window, serve, fake
     assert ffuf[0].startswith("ffuf: Finished. 2 new address(es) listed.") and len(ffuf[1]) == 2
     assert ffuf[1][0][2].startswith("answered ")
     assert tls == ("sslscan: Finished. The site is served over plain HTTP, so there is no encryption to test.", [])
-    assert "ffuf: 2 new address(es) listed." in window.overview.status.text()
+    assert "ffuf" not in window.overview.status.text()  # the log and the Tools page say what each tool found
+    assert "ffuf: 2 new address(es) listed." in window.overview.log.toPlainText()
 
     window.export_report(tmp_path / "r.html")
     html = (tmp_path / "r.html").read_text()
