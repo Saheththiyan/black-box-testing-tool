@@ -83,12 +83,6 @@ class Database:
     def set_coverage(self, scan_id, coverage):
         self.db.execute("UPDATE scans SET coverage = ? WHERE id = ?", (json.dumps(coverage), scan_id))
 
-    def add_tool_run(self, scan_id, run):
-        """Add a run of an extra tool to the scan's coverage. Scans from old versions have none, so this can be all."""
-        coverage = json.loads(self.scan(scan_id)["coverage"] or "{}")
-        coverage.setdefault("tools", []).append(run)
-        self.set_coverage(scan_id, coverage)
-
     def scans(self):
         return self.db.execute("""
             SELECT s.*, COUNT(f.id) AS issues, COALESCE(MAX(f.score), 0) AS top_score

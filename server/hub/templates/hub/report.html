@@ -30,6 +30,7 @@
 
 <h2>Technologies</h2>
 <div class="card">{% if report.technologies %}<ul class="note">{% for item in report.technologies %}<li>{{ item.name }} {{ item.version }}</li>{% endfor %}</ul>{% else %}None identified.{% endif %}</div>
+{% if tools %}<h2>Tool results</h2><div class="card"><div class="scroll">{{ tools }}</div></div>{% endif %}
 <h2>Pages checked</h2><div class="card">{{ pages }}</div>
 <h2>Coverage</h2><div class="card">{{ coverage }}</div>
 <h2>Delete this report</h2>

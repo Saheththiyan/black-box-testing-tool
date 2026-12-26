@@ -117,6 +117,8 @@ def report(request, pk):
         "report": found, "issues": shown, "filters": filters, "state": state, "states": State.choices,
         "counts": [(severity, sum(i.severity == severity for i in shown)) for severity in SEVERITIES],
         "coverage": mark_safe(shared.coverage_html({"coverage": json.dumps(found.coverage) if found.coverage else ""})),
+        "tools": mark_safe(shared.tools_html({"coverage": json.dumps(found.coverage) if found.coverage else ""},
+                                             [vars(i) for i in issues if i.state != State.FALSE_POSITIVE])),
         "pages": mark_safe(shared.pages_html(found.pages))})
 
 

@@ -4,7 +4,7 @@ A desktop app for black-box web testing on Kali Linux. Enter a URL, and it lists
 
 > **Only test systems you own or have written permission to test.** Scanning without permission is illegal in many countries. You are responsible for how you use this tool.
 
-![Overview after scanning DVWA, a deliberately vulnerable test app](docs/overview.png)
+![Overview after scanning the demo site with three of the extra tools ticked](docs/overview.png)
 
 ![Issues list with evidence and fix for the selected issue, in the dark theme](docs/issues.png)
 
@@ -26,7 +26,7 @@ It also runs on Ubuntu 24.04, and should run on Debian. Windows and macOS are no
 
 ## Use
 
-1. Enter a URL and tick **I am authorised to test this**.
+1. Enter a URL. To run more in the same scan, tick any of the [extra tools](#extra-tools-optional) or the [deep scan](#deep-scan-optional-off-by-default).
 2. Press **Scan**. The app follows links on the same host and checks each page it finds, up to 100 by default (change this in **Settings**). Unless you turn on the deep scan, it never submits forms. It skips links that look like they log out or delete something.
 3. Open **Issues**, select a row to see evidence and the fix, and edit its CVSS vector if the default does not fit.
 4. At the end of a scan, KTScan takes a screenshot for each issue that can be shown. You can view, retake or remove it.
@@ -57,16 +57,16 @@ In a **logged-in scan**, each page is also fetched without the login, and the re
 
 ## Deep scan (optional, off by default)
 
-Tick **Deep scan** to also run [OWASP ZAP](https://www.zaproxy.org/), which sends real test attacks (SQL injection, cross-site scripting, path traversal and more) and fills in and submits the site's forms. This can find flaws the passive checks cannot, but it **can change or delete data, send emails or slow the site down**, so KTScan asks you to confirm each time. It can take up to an hour.
+Tick **Deep scan** to also run [OWASP ZAP](https://www.zaproxy.org/), which sends real test attacks (SQL injection, cross-site scripting, path traversal and more) and fills in and submits the site's forms. This can find flaws the passive checks cannot, but it **can change or delete data, send emails or slow the site down**, so it is unticked again whenever you enter another address. It can take up to an hour.
 
-- Only run it with the client's separate written permission, on a system that can take it.
+- Only run it if your agreement with the client covers test attacks, on a system that can take it.
 - It stays on the target, obeys the same request limit, and skips addresses that look like they log out, delete something or change a password. Attacks that could crash the server are left out.
 - Install it first: `sudo apt install zaproxy`. KTScan tells you if it is missing.
 - Its findings have written evidence but no screenshot. They are marked **Found by OWASP ZAP** and, like all automated results, should be confirmed by hand.
 
 ## Extra tools (optional)
 
-The **Tools** page runs well-known command-line tools against the open scan and adds what they find to it. None of them runs by itself.
+KTScan can run well-known command-line tools as part of a scan. Tick the ones you want below the URL. None of them runs unless it is ticked.
 
 | Tool | What it does |
 | --- | --- |
@@ -74,11 +74,11 @@ The **Tools** page runs well-known command-line tools against the open scan and 
 | **[ffuf](https://github.com/ffuf/ffuf)** and **[dirb](https://www.kali.org/tools/dirb/)** | Guess the names of files and folders from a wordlist. |
 | **[nuclei](https://github.com/projectdiscovery/nuclei)** | Tests for thousands of known flaws with templates from its community. |
 
-1. Scan a site, or open one of its scans from **History**, and tick **I am authorised to test this**.
-2. Open **Tools**, change the settings if you want, and check the command that is shown. KTScan remembers the settings, and **Restore defaults** resets them.
-3. Press **Run** and confirm the target. **Stop** ends the tool and keeps what it found.
+1. Tick the tools and press **Scan**. They run one after another, after the normal checks. KTScan remembers the ticks. **Stop** ends the whole scan and keeps what was found.
+2. See what each tool found on the **Tools** page and under **Tool results** in the report. It is also listed in **Issues**.
+3. To change how a tool runs, edit its settings on the **Tools** page before you scan. The exact command is shown there. **Restore defaults** resets the settings.
 
-- **They are louder than a normal scan.** Run them only if your permission covers it. nuclei sends real test attacks, and although KTScan leaves out the templates known to change data, it cannot promise to recognise all of them.
+- **They are louder than a normal scan.** The owner's monitoring can notice them, and they can slow the site down. nuclei sends real test attacks, and although KTScan leaves out the templates known to change data, it cannot promise to recognise all of them.
 - They stay on the host of the scan. ffuf, dirb and nuclei obey the request limit from **Settings**; the port scan has its own speed. If a site is behind a CDN, a port scan reaches the CDN's servers.
 - **More flags** accepts only flags that cannot change the target, write files or lift the limits.
 - **Wordlists:** choose one from `/usr/share/wordlists`, `/usr/share/dirb` or `/usr/share/seclists` (`sudo apt install seclists`, about 1.9 GB), or your own. Words that could log out or delete something are left out.

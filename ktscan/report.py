@@ -19,7 +19,8 @@ h2 ~ h3 { margin-top: 16px; } .note { white-space: pre-line; }
 .shot { display: block; max-width: 100%; border: 1px solid #d9e0dd; border-radius: 7px; margin: 10px 0; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; } tr { break-inside: avoid; }
 th, td { border-bottom: 1px solid #d9e0dd; padding: 7px 10px 7px 0; text-align: left; vertical-align: top; }
-td:nth-child(-n+2) { white-space: nowrap; } a { color: #0b6b5d; }
+td:nth-child(-n+2) { white-space: nowrap; } .tools td:nth-child(n+2) { white-space: normal; overflow-wrap: anywhere; }
+a { color: #0b6b5d; }
 @media print { body { margin: 0; max-width: none; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 """
 
@@ -99,20 +100,51 @@ def _list(items, more=0):
             + (f"<li>…and {more} more</li>" if more > 0 else "") + "</ul>")
 
 
-def _tools_html(runs):
-    """The extra tools that were run on this scan, as tools.run and ToolJob describe them."""
-    if not runs:
-        return ""
-    return "<h3>Extra tools</h3>" + "".join(
-        f"<p><strong>{escape(run['tool'])}</strong>: {escape(run['text'])}</p><pre>{escape(run['command'])}</pre>"
-        + (_list(run["gaps"]) if run["gaps"] else "") for run in runs)
+SOURCES = {"Port scan": "nmap"}  # what a tool's findings say they come from, where that is not its own title
+
+
+def tool_results(scan, findings):
+    """For each extra tool that was run: (its title, its runs, a (finding, where, details) for everything it found)."""
+    runs = {}
+    for run in json.loads(scan["coverage"] or "{}").get("tools", []):  # scans from old versions can have several of one
+        runs.setdefault(run["tool"], []).append(run)
+    results = []
+    for title, its_runs in runs.items():
+        source = SOURCES.get(title, title)
+        found = [f for f in findings if source in f["source"].split(", ")]
+        results.append((title, its_runs, [(f, f["param"] or f["url"], _details(f, source)) for f in found]))
+    return results
+
+
+def _details(f, source):
+    """What one tool said about a finding, in one line. Database.add_finding joins the evidence of several tools."""
+    sources = f["source"].split(", ")
+    parts = re.split(rf"\n\n\[(?:{'|'.join(map(re.escape, sources))})\]\n", f["evidence"])
+    number = sources.index(source)
+    first, *more = (parts[number] if number < len(parts) else parts[0]).strip().split("\n")
+    if f["kind"] == "open-port" and more:  # the first line only repeats its number
+        return " · ".join(more)
+    return first.removeprefix(f"GET {f['url']} ")  # the address is shown next to it
+
+
+def tools_html(scan, findings):
+    """The extra tools that were run on this scan and what each of them found, or "" if there were none."""
+    html = ""
+    for title, runs, found in tool_results(scan, findings):
+        rows = "".join(f"<tr><td>{badge(f['severity'], f['severity'])}</td><td>{escape(f['title'])}</td>"
+                       f"<td>{escape(where)}</td><td>{escape(details)}</td></tr>" for f, where, details in found)
+        html += (f"<h3>{escape(title)}</h3>" + "".join(f"<p>{escape(run['text'])}</p>" for run in runs)
+                 + (f"<table class=tools><thead><tr><th>Severity</th><th>Found</th><th>Where</th><th>Details</th></tr>"
+                    f"</thead><tbody>{rows}</tbody></table>" if rows else "")
+                 + "".join((_list(run["gaps"]) if run["gaps"] else "")
+                           + f"<p class=muted>Command:</p><pre>{escape(run['command'])}</pre>" for run in runs))
+    return html
 
 
 def coverage_html(scan):
     """What was checked and what was not, so that a short list of issues is not mistaken for a clean site."""
     coverage = json.loads(scan["coverage"] or "{}")
-    manual = (f"{_tools_html(coverage.get('tools', []))}<h3>Needs testing by hand</h3>"
-              f"<p>No automated scan can judge these:</p>{_list(MANUAL)}")
+    manual = f"<h3>Needs testing by hand</h3><p>No automated scan can judge these:</p>{_list(MANUAL)}"
     if "checks" not in coverage:
         return f"<p>Not recorded for this scan.</p>{manual}"
     deep = coverage.get("deep")
@@ -142,6 +174,7 @@ def to_html(scan, findings, technologies, pages, screenshots={}, false_positives
     tech = "".join(f"<li>{escape(t['name'])} {escape(t['version'])}</li>" for t in technologies)
     removed = (f"<p class=muted>{false_positives} issue(s) judged to be false positives are not listed.</p>"
                if false_positives else "")
+    tools = tools_html(scan, findings)
     unfinished = ("<p><strong>This scan did not finish, so this report is incomplete.</strong></p>"
                   if scan["status"] in ("stopped", "failed") else "")
     return f"""<!DOCTYPE html>
@@ -154,6 +187,7 @@ def to_html(scan, findings, technologies, pages, screenshots={}, false_positives
 <p class="muted">This is an automated scan. It cannot reliably find business-logic or access-control flaws, so a short
 list does not mean the site is secure. Items marked Unconfirmed need checking by hand.</p>
 <h2>Technologies</h2>{f'<ul>{tech}</ul>' if tech else '<p>None identified.</p>'}
+{f'<h2>Tool results</h2>{tools}' if tools else ''}
 <h2>Pages checked</h2>{pages_html(pages)}
 <h2>Coverage</h2>{coverage_html(scan)}
 <h2>Issues</h2>{removed}{''.join(_issue(f, screenshots.get(f['id'])) for f in findings) or '<p>No issues detected.</p>'}

@@ -1,5 +1,6 @@
 """Runs scans in the background, one job at a time, so the window never freezes."""
 import threading
+from copy import deepcopy
 
 import requests
 from PySide6.QtCore import QObject, Signal
@@ -82,16 +83,17 @@ def connect(ctx):
     location = home.headers.get("Location", "")
     if home.is_redirect and not ctx.client.in_scope(join(home.url, location)):
         raise ScanError(f"This address redirects to {location}, a different host. "
-                        "Scan that address instead if you are authorised to test it.")
+                        "Scan that address instead.")
     return home
 
 
 class ChecksJob(ThreadJob):
-    """The Python checks that run when a URL is scanned."""
+    """One scan: the Python checks, then the extra tools and the deep scan if they are ticked."""
 
-    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30, take_screenshots=True, deep=False):
+    def __init__(self, scan_id, target, session, rate, nvd_key="", max_pages=30, take_screenshots=True, deep=False,
+                 extra=None):
         super().__init__("checks", "Python checks", scan_id)
-        self.lookup = Lookup(nvd_key, self.stopping, self.log.emit)
+        self.nvd_key, self.extra = nvd_key, extra or {}  # extra holds the settings of each tool to run
         self.client = Client(target, session, rate, self.stopping)
         self.max_pages = max_pages
         self.take_screenshots = take_screenshots
@@ -104,17 +106,27 @@ class ChecksJob(ThreadJob):
         def add(finding):
             found.setdefault((finding.kind, finding.url, finding.param), finding)
             self.finding.emit(finding)
-        ctx = Context(self.client, add, self.log.emit, self.technology.emit, self.lookup,
+        ctx = Context(self.client, add, self.log.emit, self.technology.emit, self._lookup(),
                       self.page.emit, self.max_pages)
         checks = {label: "Not reached" for label, _ in CHECKS}
+        runs = [{"tool": tools.TOOLS[key].title, "text": "Not reached.", "gaps": [],
+                 "command": self._command(key, self.client.target, bool(self.client.session))} for key in self.extra]
         try:
-            return self._run_checks(ctx, found, checks)
+            return self._run_checks(ctx, found, checks, runs)
         finally:  # a scan that was stopped needs this most
-            self.coverage.emit({"login": bool(self.client.session), "checks": checks, "skipped": ctx.skipped,
-                                "gaps": list(dict.fromkeys(ctx.gaps)), "forms": sorted(ctx.forms),
-                                "deep": self.deep_result | {"attacked": ctx.attacked} if self.deep else None})
+            self._cover(ctx, checks, runs)
 
-    def _run_checks(self, ctx, found, checks):
+    def _lookup(self):
+        return Lookup(self.nvd_key, self.stopping, self.log.emit)
+
+    def _cover(self, ctx, checks, runs):
+        # A copy, because the window saves it while the scan goes on.
+        self.coverage.emit(deepcopy({
+            "login": bool(self.client.session), "checks": checks, "skipped": ctx.skipped,
+            "gaps": list(dict.fromkeys(ctx.gaps)), "forms": sorted(ctx.forms), "tools": runs,
+            "deep": self.deep_result | {"attacked": ctx.attacked} if self.deep else None}))
+
+    def _run_checks(self, ctx, found, checks, runs):
         session = self.client.session
         self.progress.emit(0, len(CHECKS), "Connecting")
         home = connect(ctx)
@@ -128,7 +140,7 @@ class ChecksJob(ThreadJob):
                 checks[label] = f"Could not finish: {session.redact(str(error))[:200]}"
                 self.log.emit(f"{label} could not finish: {session.redact(str(error))}")
         message, notes = self._session_after(ctx, home), []
-        if self.take_screenshots:  # before the deep scan, which can fill the site with test data
+        if self.take_screenshots:  # before the tools and the deep scan, which can get blocked or leave test data
             self.progress.emit(len(CHECKS), len(CHECKS), "Taking screenshots")
             self.log.emit("Taking screenshots…")
             try:
@@ -137,15 +149,42 @@ class ChecksJob(ThreadJob):
                 self.log.emit(str(error))
                 notes.append(f"No screenshots: {error}")
             except Stopped:  # every check has finished, so the scan itself is complete
-                if self.deep:
+                if self.extra or self.deep:
                     raise
                 return f"{message} You stopped it before all screenshots were taken."
+        for number, (key, run) in enumerate(zip(self.extra, runs), 1):
+            self._run_tool(key, run)
+            notes.append(f"{run['tool']}: {run['text'].removeprefix('Finished. ')}")
+            self.log.emit(notes[-1])
+            self._cover(ctx, checks, runs[:number])  # so that its results show while the scan goes on
         if self.deep:
             notes.append(self._deep_scan(ctx))
-            if message == "Finished.":  # the attacks can end the login too
-                message = self._session_after(ctx, home)
+        if (self.extra or self.deep) and message == "Finished.":  # they can end the login too
+            message = self._session_after(ctx, home)
         self.progress.emit(len(CHECKS), len(CHECKS), "Finished")
         return " ".join([message, *notes])
+
+    def _command(self, key, site, login):
+        return self.client.session.redact(tools.command_text(key, self.extra[key], site, self.rate, login))
+
+    def _run_tool(self, key, run):
+        """Run one extra tool and note in run how it went. Its failure is noted, not raised, as in _deep_scan."""
+        self.progress.emit(0, 0, run["tool"])
+        self.log.emit(f"{run['tool']}…")
+        # Its own context, so that what the checks found is not looked up and listed again as the tool's.
+        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit, self._lookup())
+        run["text"] = "Stopped early."
+        try:
+            if key != "ports":  # a port scan does not need the site to work
+                connect(ctx)
+                site = tools.site_of(ctx)
+                run["command"] = self._command(key, site, bool(tools.login_for(ctx, site)))
+            run["text"] = self.client.session.redact(
+                tools.run(key, ctx, self.extra[key], self.rate, self.progress.emit))
+        except (ScanError, tools.ToolError, requests.RequestException, OutOfScope, OSError) as error:
+            run["text"] = self.client.session.redact(str(error))
+        finally:
+            run["gaps"] = list(dict.fromkeys(ctx.gaps))
 
     def _deep_scan(self, ctx):
         """Run OWASP ZAP's active scan. Its failure is logged, not raised, so the normal results still stand."""
@@ -196,38 +235,6 @@ class ScreenshotJob(ThreadJob):
             raise ScanError(messages[-1])
         self.screenshot.emit(self.wanted, images[0])
         return "Screenshot saved."
-
-
-class ToolJob(ThreadJob):
-    """Runs one of the extra tools and adds what it finds to a scan. Its coverage is this run only."""
-
-    def __init__(self, tool, scan_id, target, session, rate, values, nvd_key=""):
-        super().__init__(f"tool-{tool}", tools.TOOLS[tool].title, scan_id)
-        self.tool, self.values, self.rate = tool, values, rate
-        self.lookup = Lookup(nvd_key, self.stopping, self.log.emit)
-        self.client = Client(target, session, rate, self.stopping)
-
-    def work(self):
-        redact = self.client.session.redact
-        ctx = Context(self.client, self.finding.emit, self.log.emit, self.technology.emit, self.lookup)
-        command = tools.command_text(self.tool, self.values, self.client.target, self.rate, bool(self.client.session))
-        text = "Stopped early."
-        try:
-            if self.tool != "ports":  # a port scan does not need the site to work
-                connect(ctx)
-                site = tools.site_of(ctx)
-                command = tools.command_text(self.tool, self.values, site, self.rate, bool(tools.login_for(ctx, site)))
-            text = redact(tools.run(self.tool, ctx, self.values, self.rate, self.progress.emit))
-            return text
-        except ScanError as error:
-            text = str(error)
-            raise
-        except (tools.ToolError, requests.RequestException, OutOfScope, OSError) as error:
-            text = redact(str(error))
-            raise ScanError(text) from None
-        finally:
-            self.coverage.emit({"tool": self.title, "command": redact(command), "text": text,
-                                "gaps": list(dict.fromkeys(ctx.gaps))})
 
 
 class TemplatesJob(ThreadJob):

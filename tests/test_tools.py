@@ -12,11 +12,11 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QMessageBox
 
 from ktscan import report, tools
 from ktscan.checks import Context
 from ktscan.db import Database
+from ktscan.issues import make
 from ktscan.net import Client, Session, Stopped, parse_target
 from test_core import Strict, Weak, serve  # noqa: F401
 from test_ui import scan, wait_for, window  # noqa: F401
@@ -514,85 +514,90 @@ def test_nuclei_that_gave_up_is_not_called_finished(serve, fake, templates):
 
 # In the app
 
-def test_a_run_is_confirmed_and_goes_to_its_own_scan(window, serve, fake, wordlist, monkeypatch, tmp_path):
-    called = fake("ffuf", FFUF + "time.sleep(1)")
-    answers, asked = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes], []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: asked.append(args[2]) or answers.pop(0))
+def shown(window):
+    """The Results table on the Tools page: {tool and its closing message: rows}."""
+    tops = [window.tools.results.topLevelItem(n) for n in range(window.tools.results.topLevelItemCount())]
+    return {top.text(0): [[top.child(n).text(c) for c in (0, 2, 3)] for n in range(top.childCount())] for top in tops}
+
+
+def test_ticked_tools_run_in_the_scan_and_show_their_results(window, serve, fake, wordlist, tmp_path):
+    called = fake("ffuf", FFUF)
+    fake("dirb", "sys.exit(1)")
+    fake("nmap", "say('Discovered open port 80/tcp on 127.0.0.1'); sys.exit(1)")
     site, card = serve(Site), window.tools.cards["ffuf"]
-    window.go("tools")
-    card._choose_list(wordlist)
-    card.run_button.click()
-    assert "Scan the site first" in window.message.text()
+    for key in ("ffuf", "dirb"):
+        window.tools.cards[key]._choose_list(wordlist)
     window.preferences.pages.setValue(1)
     scan(window, site)
-    first, before = window.scan_id, window.issues.model.rowCount()
-    window.go("tools")
-    window.authorised.setChecked(False)
-    card.run_button.click()
-    assert "authorisation" in window.message.text()
-    window.url.setText("http://other.example/")
-    window.authorised.setChecked(True)
-    card.run_button.click()
-    assert "different site" in window.message.text() and not asked
-    window.url.setText(site)
+    assert not shown(window) and "Tool results" not in report.to_html(window.db.scan(window.scan_id), [], [], [])
+    before = window.issues.model.rowCount()
+
+    for key in ("ports", "ffuf", "dirb"):
+        window.ticks[key].setChecked(True)
     window.login_toggle.setChecked(True)
     window.cookie.setText(f"sid={SECRET}")
+    window.go("tools")
     card.flags.setText("-o /tmp/x")
     assert "not accepted" in card.note.text() and not card.command.toPlainText()
-    card.run_button.click()
-    assert "not accepted" in window.message.text() and not asked
+    window.scan_button.click()
+    assert "not accepted" in window.message.text() and not window.runner.current and len(window.db.scans()) == 1
     card.flags.setText("-fc 500")
     assert "-fc 500" in card.command.toPlainText() and SECRET not in card.command.toPlainText()
-    card.run_button.click()
-    assert site.rstrip("/") in asked[0] and not window.runner.current
-    card.run_button.click()
-    assert card.run_button.text() == "Stop" and not window.tools.cards["dirb"].run_button.isEnabled()
-    other = window.db.new_scan("http://other.example/")
-    window.db.set_status(other, "done")
-    window.open_scan(other)
-    wait_for(lambda: not window.runner.current)
-    assert "2 address(es) listed" in card.status.text() and card.run_button.text() == "Run"
-    assert not window.db.findings(other) and SECRET not in str(called()[0])
-    assert len(window.db.findings(first)) == before + 2 and window.db.scan(first)["status"] == "done"
-    window.open_scan(first)
+    scan(window, site)
+    assert window.db.scan(window.scan_id)["status"] == "done"  # a tool that fails does not fail the scan
+    assert window.issues.model.rowCount() == before + 3 and SECRET not in str(called()[0])
+    ports, ffuf, dirb = shown(window).items()
+    assert ports[0].startswith("Port scan: nmap stopped with an error") and ports[1][0][:2] == ["Port 80 is open", "80/tcp"]
+    assert ffuf[0].startswith("ffuf: Finished. 2 address(es) listed.") and len(ffuf[1]) == 2
+    assert ffuf[1][0][2].startswith("answered ")
+    assert dirb == ("dirb: dirb stopped with an error: code 1", [])
+    assert "ffuf: 2 address(es) listed." in window.overview.status.text()
+
     window.export_report(tmp_path / "r.html")
     html = (tmp_path / "r.html").read_text()
-    assert "<h3>Extra tools</h3><p><strong>ffuf</strong>: Finished. 2" in html and "-fc 500" in html
+    results = html.partition("<h2>Tool results</h2>")[2].partition("<h2>")[0]
+    for text in ("<h3>Port scan</h3>", "<td>80/tcp</td>", "<h3>ffuf</h3>", "answered 403", "-fc 500", "ran without the login"):
+        assert text in results, text
     assert SECRET not in html and "Security headers" in html
+    window.open_scan(window.scan_id - 1)
+    assert not shown(window) and window.tools.no_results.isVisibleTo(window.tools)
 
 
-def test_only_nuclei_is_announced_as_an_attack(window, wordlist, monkeypatch):
-    asked = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: asked.append(args[2]) or QMessageBox.StandardButton.No)
-    window.scan_id = window.db.new_scan("http://a.example/")
+def test_a_ticked_tool_that_cannot_run_stops_the_scan_before_it_starts(window, fake, wordlist):
     window.url.setText("http://a.example/")
-    window.authorised.setChecked(True)
-    window._run_tool("ports")
-    window._run_tool("nuclei")
-    assert ["test attacks" in text for text in asked] == [False, True]
+    window.ticks["nuclei"].setChecked(True)
+    window.scan_button.click()
+    assert "sudo apt install nuclei. Or untick nuclei." in window.message.text()
+    fake("nuclei", "")
+    window.scan_button.click()
+    assert "Download templates" in window.message.text() and not window.db.scans()
+    assert type(window)(window.db, window.settings).ticks["nuclei"].isChecked()  # remembered
 
 
-def test_stopping_a_tool_leaves_the_scan_complete(window, serve, fake, monkeypatch):
+def test_stopping_during_a_tool_keeps_what_it_found(window, serve, fake, wordlist):
     fake("nmap", "say('Discovered open port 80/tcp on 127.0.0.1'); time.sleep(60)")
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Yes)
+    fake("ffuf", FFUF)
+    window.tools.cards["ffuf"]._choose_list(wordlist)
     window.preferences.pages.setValue(1)
-    scan(window, serve(Site))
-    window.go("tools")
-    card = window.tools.cards["ports"]
-    card.run_button.click()
+    for key in ("ports", "ffuf"):
+        window.ticks[key].setChecked(True)
+    window.url.setText(serve(Site))
+    window.scan_button.click()
+    wait_for(lambda: window.overview.status.text() == "nmap")
     end = time.monotonic() + 1
     wait_for(lambda: time.monotonic() > end)
-    card.run_button.click()
-    wait_for(lambda: not window.runner.current)
-    row = window.db.scan(window.scan_id)
-    assert row["status"] == "done" and "Stopped early." in row["coverage"] and "Stopped" in card.status.text()
-    assert any(f["param"] == "80/tcp" for f in window.db.findings(window.scan_id))
+    window.scan_button.click()
+    wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive())
+    assert window.db.scan(window.scan_id)["status"] == "stopped"
+    ports, ffuf = shown(window).items()
+    assert ports[0] == "Port scan: Stopped early." and ports[1][0][1] == "80/tcp"
+    assert ffuf == ("ffuf: Not reached.", [])
 
 
 def test_settings_are_remembered_and_restored(window, bin_folder, wordlist):
     window.go("tools")
     card = window.tools.cards["ffuf"]
-    assert "sudo apt install ffuf" in card.missing.text() and not card.run_button.isEnabled()
+    assert "sudo apt install ffuf" in card.missing.text()
     card._choose_list(wordlist)
     card.fields["threads"][0].setValue(3)
     card.fields["depth"][0].setValue(2)
@@ -605,13 +610,22 @@ def test_settings_are_remembered_and_restored(window, bin_folder, wordlist):
     assert card.values()["threads"] == 10 and card.values()["wordlist"] != wordlist
 
 
-def test_a_scan_without_coverage_can_have_tool_runs():
+def test_tool_results_in_reports():
+    """Also of scans from older versions, which can have only tool runs, and several of the same tool."""
     db = Database(":memory:")
     number = db.new_scan("http://a.example/")
-    assert "Extra tools" not in report.coverage_html(db.scan(number))
-    db.add_tool_run(number, {"tool": "ffuf", "command": "ffuf <x>", "text": "Stopped early.", "gaps": ["a & b"]})
-    html = report.coverage_html(db.scan(number))
-    assert "Not recorded for this scan" in html and "ffuf &lt;x&gt;" in html and "a &amp; b" in html
+    assert not report.tools_html(db.scan(number), [])
+    run = {"tool": "ffuf", "command": "ffuf <x>", "text": "Stopped early.", "gaps": ["a & b"]}
+    db.set_coverage(number, {"tools": [run, run | {"text": "Finished."}, run | {"tool": "dirb"}]})
+    for source, evidence in (("ffuf", "GET <1>\nmore"), ("dirb", "GET <2>\nmore")):
+        db.add_finding(number, make("found-path", "http://a.example/<b>", evidence, source))
+    db.add_finding(number, make("robots", "http://a.example/", "other", "Python checks"))
+    html = report.tools_html(db.scan(number), db.findings(number))
+    ffuf, dirb = html.split("<h3>")[1:]
+    assert "Stopped early." in ffuf and "Finished." in ffuf and "ffuf &lt;x&gt;" in ffuf and "a &amp; b" in ffuf
+    assert ffuf.count("<tr><td>") == 1 and "<td>http://a.example/&lt;b&gt;</td><td>GET &lt;1&gt;</td>" in ffuf
+    assert "<td>GET &lt;2&gt;</td>" in dirb and "other" not in html
+    assert "Not recorded for this scan" in report.coverage_html(db.scan(number))
 
 
 # The real tools. The site is on this computer.

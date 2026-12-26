@@ -30,7 +30,8 @@ def exported(url="https://a.example/"):
     db.add_technology(scan, NASTY, "1.0", "", "test")
     db.add_page(scan, url + NASTY)
     db.set_status(scan, "done")
-    db.set_coverage(scan, {"login": False, "checks": {NASTY: "Done"}, "gaps": [NASTY], "skipped": {}, "forms": []})
+    db.set_coverage(scan, {"login": False, "checks": {NASTY: "Done"}, "gaps": [NASTY], "skipped": {}, "forms": [],
+                          "tools": [{"tool": "test", "text": NASTY, "command": NASTY, "gaps": [NASTY]}]})
     found = db.findings(scan)
     return json.loads(to_json(db.scan(scan), found, db.technologies(scan), db.pages(scan), {found[0]["id"]: PNG}))
 

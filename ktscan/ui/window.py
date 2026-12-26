@@ -2,12 +2,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
-                               QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget)
+                               QMainWindow, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import report, tools, zap
 from ..issues import Finding
 from ..net import Session, parse_target
-from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest, TemplatesJob, ToolJob
+from ..runner import ChecksJob, Runner, ScreenshotJob, SessionTest, TemplatesJob
 from . import theme
 from .issues_page import IssuesPage
 from .pages import HistoryPage, OverviewPage, SettingsPage
@@ -64,8 +64,6 @@ class Window(QMainWindow):
                                (self.history.folder_deleted, self.db.delete_folder),
                                (self.history.moved, self.db.move)):
             signal.connect(lambda *values, action=action: self._arrange(action, *values))
-        self.tools.run_clicked.connect(self._run_tool)
-        self.tools.stop_clicked.connect(lambda: self.runner.cancel_all())
         self.tools.templates_wanted.connect(self._download_templates)
         for signal in (self.preferences.changed, self.url.textChanged, self.login_toggle.toggled, self.cookie.textChanged,
                        self.header.textChanged):
@@ -107,19 +105,26 @@ class Window(QMainWindow):
         self.url.setAccessibleName("URL to scan")
         self.url.textEdited.connect(self._url_edited)
         self.url.returnPressed.connect(self._scan_or_stop)
-        self.authorised = QCheckBox("I am authorised to test this")
-        self.authorised.toggled.connect(self._sync)
-        self.deep = QCheckBox("Deep scan")
-        self.deep.setToolTip("Also run OWASP ZAP, which sends test attacks and fills in forms. "
-                             "Needs separate written permission, and the ZAP package installed.")
         self.login_toggle = button("Logged-in scan")
         self.login_toggle.setCheckable(True)
         self.login_toggle.toggled.connect(lambda on: self.login_panel.setVisible(on))
         self.scan_button = button("Scan", self._scan_or_stop, "primary")
         self.scan_button.setMinimumWidth(92)
-        line = row(self.url, self.authorised, self.deep, self.login_toggle, self.scan_button, spacing=12)
+        line = row(self.url, self.login_toggle, self.scan_button, spacing=12)
         line.setStretch(0, 1)
         box.addLayout(line)
+
+        self.ticks = {}
+        for key, tool in tools.TOOLS.items():
+            tick = self.ticks[key] = QCheckBox(tool.title)
+            tick.setToolTip(f"<p>{tool.about}</p>")
+            tick.setChecked(self.settings.value(f"tools/{key}/run", False, type=bool))
+            tick.toggled.connect(lambda on, key=key: self.settings.setValue(f"tools/{key}/run", on))
+        self.deep = QCheckBox("Deep scan")
+        self.deep.setToolTip("<p>Runs OWASP ZAP, which sends test attacks and fills in and submits forms. This can change "
+                             "or delete data, send emails or slow the site down. It is unticked again for each new "
+                             "address.</p>")
+        box.addLayout(row(label("Also run:", "muted"), *self.ticks.values(), self.deep, None, spacing=18))
 
         self.login_panel = QWidget(visible=False)
         panel = QVBoxLayout(self.login_panel)
@@ -193,9 +198,7 @@ class Window(QMainWindow):
         self.login_note.style().polish(self.login_note)
 
     def _url_edited(self):
-        # Permission is given per target, so a different address needs a new tick.
-        self.authorised.setChecked(False)
-        self.deep.setChecked(False)
+        self.deep.setChecked(False)  # it can change data, so it must not reach the next site by accident
         self._show_message("")
 
     def _inputs(self):
@@ -216,21 +219,19 @@ class Window(QMainWindow):
         inputs = self._inputs()
         if not inputs:
             return
-        if not self.authorised.isChecked():
-            return self._show_message("Tick the box to confirm you are authorised to test this target.")
         target, session = inputs
-        if self.deep.isChecked():
-            if not zap.program():  # better now than at the end of the scan
-                return self._show_message(f"{zap.MISSING} Or untick Deep scan.")
-            if not self._confirm_deep(target):
-                return
+        if self.deep.isChecked() and not zap.program():  # better now than at the end of the scan
+            return self._show_message(f"{zap.MISSING} Or untick Deep scan.")
+        extra = self._ticked_tools(target)
+        if extra is None:
+            return
         self.url.setText(target.url)
         self.scan_id = self.db.new_scan(session.redact(target.url))
         self.overview.log.clear()
         self.issues.details.issue_id = None
         job = ChecksJob(self.scan_id, target, session, self.preferences.rate.value(),
                         self.preferences.nvd_key.text().strip(), self.preferences.pages.value(),
-                        self.preferences.screenshots.isChecked(), self.deep.isChecked())
+                        self.preferences.screenshots.isChecked(), self.deep.isChecked(), extra)
         job.log.connect(self.overview.log.appendPlainText)
         job.progress.connect(self._progress)
         job.finished.connect(self._checks_finished)
@@ -238,14 +239,23 @@ class Window(QMainWindow):
         self.refresh()
         self.go("overview")
 
-    def _confirm_deep(self, target):
-        answer = QMessageBox.warning(
-            self, "Deep scan",
-            f"A deep scan sends real test attacks to {target.origin} and fills in and submits its forms. This can "
-            "change or delete data, send emails or slow the site down.\n\nOnly run it with the client's separate written "
-            "permission, on a system that can take it.\n\nStart the deep scan?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
+    def _ticked_tools(self, target):
+        """The settings of each ticked tool, or None after showing why one of them cannot run."""
+        extra = {}
+        for key, tick in self.ticks.items():
+            if not tick.isChecked():
+                continue
+            problem, values = tools.missing(key), self.tools.cards[key].values()
+            if not problem and key == "nuclei" and not tools.templates_version():
+                problem = "nuclei needs its templates first. Open Tools and press Download templates."
+            try:
+                tools.commands(key, values, target, self.preferences.rate.value())
+            except ValueError as error:
+                problem = problem or f"{tick.text()}: {error}"
+            if problem:  # better now than in the middle of the scan
+                return self._show_message(f"{problem} Or untick {tick.text()}.")
+            extra[key] = values
+        return extra
 
     def _submit(self, job):
         # The job carries its own scan id, so opening another scan meanwhile cannot misfile results.
@@ -283,8 +293,6 @@ class Window(QMainWindow):
             return
         if not inputs[1]:
             return self._login_note("Paste a cookie or an Authorization header first.", "error")
-        if not self.authorised.isChecked():
-            return self._login_note("Tick the authorisation box first: this sends requests to the target.", "error")
         self.test_button.setEnabled(False)
         self._login_note("Testing…")
         self.session_test = SessionTest(*inputs)
@@ -296,7 +304,7 @@ class Window(QMainWindow):
         self._login_note(message, "good" if status == "done" else "error")
 
     def _inputs_for_scan(self):
-        """The target and session, if they are for the open scan and testing it is allowed. Otherwise says why not."""
+        """The target and session, if they are for the open scan. Otherwise says why not."""
         scan = self.db.scan(self.scan_id)
         inputs = self._inputs()
         if not inputs:
@@ -307,8 +315,6 @@ class Window(QMainWindow):
             same = False
         if not same:
             return self._show_message("The address above is a different site. Open this scan again from History.")
-        if not self.authorised.isChecked():
-            return self._show_message("Tick the authorisation box first: this sends requests to the target.")
         return inputs
 
     def _describe_tools(self):
@@ -319,50 +325,11 @@ class Window(QMainWindow):
         login = self.login_toggle.isChecked() and bool(self.cookie.text().strip() or self.header.text().strip())
         self.tools.show_for(target, self.preferences.rate.value(), login)
 
-    def _run_tool(self, key):
-        if self.runner.current or self.retake:
-            return self._show_message("Something else is running. Wait for it to finish, or stop it.")
-        if not self.scan_id:
-            return self._show_message("Scan the site first, or open one of its scans from History. What the tools find "
-                                      "is added to that scan.")
-        inputs = self._inputs_for_scan()
-        if not inputs:
-            return
-        (target, session), card, rate = inputs, self.tools.cards[key], self.preferences.rate.value()
-        values = card.values()
-        try:
-            tools.commands(key, values, target, rate)
-        except ValueError as error:
-            return self._show_message(str(error))
-        where = target.host if key == "ports" else target.origin
-        attacks = ("\n\nIt also sends real test attacks. Templates known to change data are left out, but one that is "
-                   "not recognised could still change something on the site." if key == "nuclei" else "")
-        answer = QMessageBox.warning(
-            self, f"Run {card.tool.title}",
-            f"{card.tool.title} sends many requests to {where}. The owner's monitoring can notice them, and they can "
-            f"slow the site down.{attacks}\n\nOnly run it if your permission covers it.\n\nRun it against {where}?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        job = ToolJob(key, self.scan_id, target, session, rate, values, self.preferences.nvd_key.text().strip())
-        job.log.connect(self.overview.log.appendPlainText)
-        job.finding.connect(lambda finding: self._store(self.db.add_finding, job.scan_id, finding))
-        job.technology.connect(lambda *tech: self._store(self.db.add_technology, job.scan_id, *tech))
-        job.coverage.connect(lambda run: self._store(self.db.add_tool_run, job.scan_id, run))
-        # The scan keeps its own status: a tool that fails does not make the scan a failed one.
-        job.finished.connect(lambda status, message: card.finished(status, f"{where}: {message}"))
-        self._start_tool(job, card)
-
     def _download_templates(self):
         job, card = TemplatesJob(), self.tools.cards["nuclei"]
-        job.finished.connect(card.finished)
-        self._start_tool(job, card)
-
-    def _start_tool(self, job, card):
-        job.progress.connect(card.progress)
-        job.finished.connect(lambda *_: self.refresh_timer.start())
+        job.progress.connect(lambda done, total, text: card.say(text))
+        job.finished.connect(lambda status, message: card.say(message, "error" if status == "failed" else "muted"))
         self.runner.submit(job)
-        self.refresh()
 
     def _take_screenshot(self, finding_id):
         inputs = self._inputs_for_scan()
@@ -391,7 +358,6 @@ class Window(QMainWindow):
         self.scan_id = scan_id
         self.issues.details.issue_id = None
         self.url.setText(self.db.scan(scan_id)["url"])
-        self.authorised.setChecked(False)
         self.deep.setChecked(False)
         self.refresh()
         self.go("overview")
@@ -438,6 +404,7 @@ class Window(QMainWindow):
         findings = self.db.findings(self.scan_id) if scan else []
         self.overview.load(scan, findings, self.db.technologies(self.scan_id) if scan else [],
                            self.db.pages(self.scan_id) if scan else [])
+        self.tools.load(report.tool_results(scan, findings) if scan else [])
         # A report made mid-scan would look complete when it is not.
         self.issues.load(findings, bool(self.runner.current),
                          bool(scan) and not self.runner.current and not self.retake)
@@ -445,10 +412,9 @@ class Window(QMainWindow):
     def _sync(self):
         running = bool(self.runner.current)
         self.scan_button.setText("Stop" if running else "Scan")
-        self.scan_button.setEnabled(running or self.authorised.isChecked())
         self.url.setEnabled(not running)
-        self.tools.set_running(self.runner.current.key if running else "")
-        self._describe_tools()  # also turns the Run buttons on or off
+        self.tools.set_running(running)
+        self._describe_tools()  # the templates of nuclei may have just been downloaded
 
     def closeEvent(self, event):
         self.runner.cancel_all()

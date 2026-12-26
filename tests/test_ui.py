@@ -33,33 +33,17 @@ def wait_for(condition, seconds=15):
 
 def scan(window, url):
     window.url.setText(url)
-    window.authorised.setChecked(True)
     window.scan_button.click()
     wait_for(lambda: not window.runner.current and not window.refresh_timer.isActive())
 
 
-def test_scan_needs_authorisation(window, serve):
-    window.url.setText(serve(Weak))
-    assert not window.scan_button.isEnabled()
-    window.url.returnPressed.emit()
-    assert "authorised" in window.message.text() and not window.db.scans()
-    window.authorised.setChecked(True)
-    window.url.textEdited.emit("x")
-    assert not window.authorised.isChecked()
-
-
-def test_deep_scan_is_confirmed_and_its_failure_is_reported(window, serve, monkeypatch, tmp_path):
-    answers, asked = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes], []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: asked.append(args[2]) or answers.pop(0))
+def test_deep_scan_failure_is_reported(window, serve, monkeypatch, tmp_path):
     monkeypatch.setattr(zap, "program", lambda: None)
     window.url.setText(serve(Weak))
-    window.authorised.setChecked(True)
     window.deep.setChecked(True)
     window.scan_button.click()
-    assert "apt install zaproxy" in window.message.text() and not asked and not window.db.scans()
+    assert "apt install zaproxy" in window.message.text() and not window.db.scans()
     monkeypatch.setattr(zap, "program", lambda: "zaproxy")
-    window.scan_button.click()
-    assert window.url.text().rstrip("/") in asked[0] and not window.db.scans()
 
     def broken(*args):
         raise zap.ZapError("OWASP ZAP did not start.")
@@ -71,7 +55,7 @@ def test_deep_scan_is_confirmed_and_its_failure_is_reported(window, serve, monke
     missed = (tmp_path / "r.html").read_text().partition("<h3>Not checked</h3>")[2]
     assert "Deep scan with OWASP ZAP: OWASP ZAP did not start." in missed
     window.url.textEdited.emit("x")
-    assert not window.deep.isChecked()  # permission is for one target
+    assert not window.deep.isChecked()  # it can change data, so it is chosen for one site at a time
 
 
 def test_scan_filter_rescore_and_history(window, serve):
@@ -101,7 +85,6 @@ def test_failures_are_explained(window):
 def test_stop(window, serve):
     window.preferences.rate.setValue(1)
     window.url.setText(serve(Strict))
-    window.authorised.setChecked(True)
     window.scan_button.click()
     window.scan_button.click()
     wait_for(lambda: not window.runner.current)
@@ -126,10 +109,6 @@ def test_screenshots(window, serve, tmp_path):
 
     details.remove.click()
     assert details.image.isNull() and len(window.db.screenshots(window.scan_id)) == len(images) - 1
-    window.authorised.setChecked(False)
-    details.take.click()
-    assert "authorisation" in window.message.text() and not window.retake
-    window.authorised.setChecked(True)
     details.take.click()
     assert not details.take.isEnabled() and not window.issues.export.isEnabled()
     wait_for(lambda: not window.retake)
@@ -190,7 +169,6 @@ def test_folders(window, monkeypatch):
 
 def test_session(window, serve):
     window.url.setText(serve(Strict))
-    window.authorised.setChecked(True)
     window.login_toggle.setChecked(True)
     window.cookie.setText("sid=longenoughvalue")
     assert window.cookie.displayText() == "sid=longenoughvalue"  # people need to see what they pasted

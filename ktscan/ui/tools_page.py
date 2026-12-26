@@ -1,21 +1,20 @@
-"""The Tools page: one card for each extra tool, with its settings, the exact command and a Run button."""
+"""The Tools page: what the extra tools found in the open scan, and a card with the settings of each tool."""
 import shutil
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QLineEdit, QProgressBar, QSizePolicy,
-                               QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QLineEdit, QSizePolicy, QSpinBox,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import tools
 from ..net import parse_target
 from ..runner import WordCount
-from .widgets import Card, Page, button, label, row, scrolling, text_box
+from .widgets import BadgeDelegate, Card, Page, button, label, row, scrolling, text_box
 
 
 class ToolCard(Card):
     changed = Signal()
-    run_clicked = Signal(str)
-    stop_clicked = Signal(str)
 
     def __init__(self, key, settings):
         super().__init__()
@@ -62,18 +61,11 @@ class ToolCard(Card):
         self.command.setFixedHeight(92)
         self.box.addWidget(self.command)
 
-        self.run_button = button("Run", self._run_or_stop, "primary")
-        self.run_button.setAccessibleName(f"Run {self.tool.title}")
-        self.buttons = row(self.run_button, button("Restore defaults", self.restore), None)
+        self.buttons = row(button("Restore defaults", self.restore), None)
         self.box.addLayout(self.buttons)
-        self.bar = QProgressBar(textVisible=False)
-        self.bar.setAccessibleName(f"{self.tool.title}: progress")
-        self.bar.hide()
         self.status = label("", "muted", wrap=True)
         self.status.hide()
-        self.box.addWidget(self.bar)
         self.box.addWidget(self.status)
-        self.running = self.busy = False
 
     # Settings
 
@@ -156,7 +148,6 @@ class ToolCard(Card):
             self.fields["list"][0].setEnabled(self.values()["ports"] == "own")
             if not missing and not shutil.which("rustscan"):
                 self.state.setText("Installed, without RustScan")
-        self.run_button.setEnabled(self.running or not self.busy and not missing)
         values, words, about = self.values(), None, ""
         if isinstance(count, tuple):
             words, risky = count
@@ -172,6 +163,9 @@ class ToolCard(Card):
         if text != self.command.toPlainText():
             self.command.setPlainText(text)
 
+    def say(self, text, name="muted"):
+        self._say(self.status, text, name)
+
     @staticmethod
     def _say(widget, text, name="muted"):
         widget.setText(text)
@@ -179,52 +173,44 @@ class ToolCard(Card):
         widget.style().polish(widget)
         widget.setVisible(bool(text))
 
-    def set_running(self, running, busy):
-        """busy means that something else is running, and only one thing can."""
-        self.running, self.busy = running, busy
-        self.run_button.setText("Stop" if running else "Run")
-        self.run_button.setAccessibleName(f"{self.run_button.text()} {self.tool.title}")
-        self.bar.setVisible(running)
-
-    def progress(self, done, total, text):
-        self.bar.setMaximum(total)
-        self.bar.setValue(done)
-        self._say(self.status, text)
-
-    def finished(self, status, message):
-        self._say(self.status, message, "error" if status == "failed" else "muted")
-
-    def _run_or_stop(self):
-        (self.stop_clicked if self.running else self.run_clicked).emit(self.key)
-
 
 class ToolsPage(Page):
-    run_clicked = Signal(str)
-    stop_clicked = Signal(str)
     templates_wanted = Signal()
 
     def __init__(self, settings):
         super().__init__("Tools")
         self.box.addWidget(label(
-            "Optional tools that add to the open scan. They are louder than the normal checks, so run them only if your "
-            "permission covers it. TEMP in a command is a private folder that is deleted afterwards.", "muted", wrap=True))
+            "Tick a tool next to Scan to run it as part of the scan. Below are the results for the open scan, then the "
+            "settings of each tool. TEMP in a command is a private folder that is deleted afterwards.", "muted", wrap=True))
         self.where = parse_target("https://example.com/"), 10, False  # target, request limit, whether there is a login
         self.counts, self.counting = {}, {}  # by wordlist: (words, risky ones) or a message; jobs that count now
         self.cards, inside = {}, QWidget()
         column = QVBoxLayout(inside)
         column.setContentsMargins(0, 0, 8, 0)
         column.setSpacing(14)
+        self.shown, card = None, Card("Results")
+        self.no_results = label("Nothing yet. What the ticked tools find is listed here, and in Issues and the report.",
+                                "muted", wrap=True)
+        self.results = QTreeWidget()
+        self.results.setAccessibleName("What the tools found")
+        self.results.setHeaderLabels(["Found", "Severity", "Where", "Details"])
+        self.results.setItemDelegateForColumn(1, BadgeDelegate(self.results))
+        for place, width in enumerate((280, 90, 260)):
+            self.results.setColumnWidth(place, width)
+        self.results.setMinimumHeight(320)
+        card.box.addWidget(self.no_results)
+        card.box.addWidget(self.results)
+        column.addWidget(card)
         for key in tools.TOOLS:
             card = self.cards[key] = ToolCard(key, settings)
             card.changed.connect(self._show)
-            card.run_clicked.connect(self.run_clicked)
-            card.stop_clicked.connect(self.stop_clicked)
             column.addWidget(card)
         column.addStretch()
         self.box.addWidget(scrolling(inside), 1)
+        self.load([])
         self.templates = button("Download templates", self.templates_wanted.emit,
                                 tip="Downloads nuclei's templates from its GitHub, or updates them")
-        self.cards["nuclei"].buttons.insertWidget(2, self.templates)
+        self.cards["nuclei"].buttons.insertWidget(1, self.templates)
 
     def show_for(self, target, rate, login):
         self.where = target or self.where[0], rate, login
@@ -260,12 +246,30 @@ class ToolsPage(Page):
         job.finished.connect(lambda status, message: (self.counting.pop(path), status == "failed" and keep(message)))
         job.start()
 
-    def set_running(self, current):
-        """current is the key of the running job, or "" if there is none."""
-        for key, card in self.cards.items():
-            mine = current == f"tool-{key}" or key == "nuclei" and current == "templates"
-            card.set_running(mine, bool(current))
-        self.templates.setEnabled(not current and not tools.missing("nuclei"))
+    def set_running(self, running):
+        self.templates.setEnabled(not running and not tools.missing("nuclei"))
+
+    def load(self, results):
+        """Show what the tools found in the open scan, as report.tool_results lists it."""
+        lists = [("\n".join(run["text"] for run in runs), title,
+                  [(f["title"], f["severity"], where, details) for f, where, details in found])
+                 for title, runs, found in results]
+        if lists == self.shown:  # keep the place that was scrolled to
+            return
+        self.shown = lists
+        self.results.clear()
+        for text, title, found in lists:
+            top = QTreeWidgetItem([f"{title}: {text}"])
+            self.results.addTopLevelItem(top)
+            top.setFirstColumnSpanned(True)
+            for name, severity, where, details in found:
+                item = QTreeWidgetItem(top, [name, "", where, details])
+                item.setData(1, Qt.ItemDataRole.UserRole, severity)
+                item.setData(1, Qt.ItemDataRole.AccessibleTextRole, severity)
+                item.setToolTip(3, f"<p>{escape(details)}</p>")  # escaped, because it comes from the scanned site
+        self.results.expandAll()
+        self.results.setVisible(bool(lists))
+        self.no_results.setVisible(not lists)
 
     def stop_counting(self):
         for job in self.counting.values():
