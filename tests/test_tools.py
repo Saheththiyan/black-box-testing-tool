@@ -402,10 +402,23 @@ def test_software_that_the_scan_already_knows_is_not_looked_up_again(fake, monke
     assert not ctx.technologies and "nginx 1.18.0" in found[0].evidence
 
 
-def test_other_web_servers_are_named(fake):
+def test_the_version_of_other_software_is_not_mixed_up(tmp_path):
+    ports = "".join(f'<port portid="{number}"><state state="open"/><service name="http" version="{version}">'
+                    f"<cpe>{cpe}</cpe></service></port>" for number, version, cpe in (
+                        (1, "0.6", "cpe:/a:python:python:3.12.3"), (2, "9.6p1 Ubuntu 3", "cpe:/a:openbsd:openssh:9.6p1"),
+                        (3, "2.4", "cpe:/a:apache:http_server"), (4, "", "cpe:/a:x:y:1.0")))
+    (tmp_path / "ports.xml").write_text(f"<nmaprun><host><ports>{ports}</ports></host></nmaprun>")
+    found = {number: service["cpe"] for number, service in tools._services(tmp_path / "ports.xml").items()}
+    assert found == {1: "", 2: "cpe:/a:openbsd:openssh:9.6p1", 3: "cpe:/a:apache:http_server", 4: ""}
+
+
+def test_other_web_servers_are_named(fake, monkeypatch):
     fake("nmap", NMAP)
     ctx, _ = context("https://127.0.0.1/shop/")
+    asked = []
+    monkeypatch.setattr(ctx.lookup, "assess", lambda *args: asked.append(args) or [])
     run("ports", ctx, ports="own", list="8000,9100")
+    assert asked[0][3] == "http://127.0.0.1:8000/"  # its flaws are not those of the entered site
     assert any(gap.endswith("scan of their own: http://127.0.0.1:8000/") for gap in ctx.gaps)
 
 

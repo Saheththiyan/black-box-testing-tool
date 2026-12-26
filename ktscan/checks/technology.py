@@ -64,6 +64,7 @@ def versions(ctx):
     if hidden := [name for name, version, _ in ctx.technologies if not version]:
         ctx.gap(f"No version was visible for {', '.join(hidden)}, so known vulnerabilities were not looked up.")
     for name, version, cpe in known:
-        for finding in ctx.lookup.assess(name, version, cpe, ctx.target.origin + "/", ctx.source):
+        for finding in ctx.lookup.assess(name, version, cpe, ctx.places.get((name, version, cpe), ctx.target.origin + "/"),
+                                         ctx.source):
             ctx.add(finding)
     ctx.gaps += ctx.lookup.missed

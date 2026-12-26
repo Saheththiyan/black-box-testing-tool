@@ -26,6 +26,7 @@ class Context:
         self.on_page, self.max_pages = on_page, max_pages
         self.lookup = lookup or Lookup(log=on_log)
         self.technologies = []  # (name, version, cpe)
+        self.places = {}  # the address of those that run elsewhere on the host, such as on another port
         self.skipped = {}  # reason: {"count": how many addresses, "urls": the first of them}
         self.gaps = []  # what a check could not look at
         self.forms = set()

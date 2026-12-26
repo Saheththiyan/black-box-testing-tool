@@ -616,6 +616,8 @@ def _services(path):
             service = port.find("service")
             details = dict(service.attrib) if service is not None else {}
             names = [cpe.text or "" for cpe in port.iterfind("service/cpe")]
+            # A name with another version is for something else, such as the Python that a small web server runs on.
+            names = [name for name in names if "".join(name.split(":")[4:5]) in details.get("version", "")]
             found[int(port.get("portid"))] = details | {
                 "sure": True, "cpe": next((name for name in names if name.startswith("cpe:/a:")), "")}
     return found
@@ -654,6 +656,7 @@ def _report_ports(ctx, ports):
         if name.startswith("http") and service.get("method") != "table" and number != ctx.target.port:
             secure = name == "https" or service.get("tunnel") == "ssl"
             others.append(replace(ctx.target, scheme="https" if secure else "http", port=number).origin + "/")
+            ctx.places.setdefault((product, version, service["cpe"]), others[-1])
         if name:
             lines.append(f"Service: {name}{' over TLS' if service.get('tunnel') == 'ssl' else ''}"
                          + (" (a guess from the port number)" if service.get("method") == "table" else ""))
